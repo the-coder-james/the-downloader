@@ -1,0 +1,104 @@
+import { useState, type FormEvent } from "react";
+import { Globe, Link, LoaderCircle, MousePointerClick, Search, TriangleAlert } from "lucide-react";
+import { ProbeCard } from "../components/ProbeCard";
+import { useApp } from "../store";
+
+export function DownloadView() {
+  const probe = useApp((s) => s.probe);
+  const runProbe = useApp((s) => s.runProbe);
+  const resetProbe = useApp((s) => s.resetProbe);
+  const openBrowser = useApp((s) => s.openBrowser);
+  const setView = useApp((s) => s.setView);
+  const [input, setInput] = useState(probe.url);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const url = input.trim();
+    if (!url) return;
+    const full = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+    setInput(full);
+    void runProbe(full);
+  }
+
+  return (
+    <div className="view">
+      <header className="view-head">
+        <h1>Download from a link</h1>
+        <p className="muted">
+          Paste the address of a page with a video, or of the stream itself (.m3u8, .mpd, .mp4).
+        </p>
+      </header>
+
+      <form className="url-form" onSubmit={submit}>
+        <label className="sr-only" htmlFor="url">Video or page address</label>
+        <div className="input-icon">
+          <Link size={16} aria-hidden />
+          <input
+            id="url"
+            type="text"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://example.com/watch/123"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            autoFocus
+          />
+        </div>
+        <button className="primary" type="submit" disabled={probe.loading || !input.trim()}>
+          {probe.loading ? <LoaderCircle size={16} className="spin" /> : <Search size={16} />}
+          Find video
+        </button>
+      </form>
+
+      {probe.loading && (
+        <div className="card empty">
+          <LoaderCircle className="spin" size={28} />
+          <p>Asking yt-dlp what's at this address…</p>
+        </div>
+      )}
+
+      {probe.error && (
+        <div className="card empty">
+          <TriangleAlert size={28} />
+          <p>{probe.error}</p>
+          <p className="muted small">
+            Some sites only reveal the video while it plays. Open the page in the built-in browser, play the
+            video, and click <b>Download this video</b> on it.
+          </p>
+          <div className="row">
+            <button onClick={() => { void openBrowser(probe.url); setView("browser"); }}>
+              <Globe size={16} /> Open in the browser
+            </button>
+            <button className="ghost" onClick={resetProbe}>Clear</button>
+          </div>
+        </div>
+      )}
+
+      {probe.result && <ProbeCard result={probe.result} onQueued={resetProbe} />}
+
+      {!probe.loading && !probe.error && !probe.result && (
+        <div className="how">
+          <div className="how-item">
+            <Link size={20} />
+            <div>
+              <h3>Paste a link</h3>
+              <p className="muted small">Works with the 1,800+ sites yt-dlp supports, and with direct stream links.</p>
+            </div>
+          </div>
+          <div className="how-item">
+            <MousePointerClick size={20} />
+            <div>
+              <h3>Or click the video</h3>
+              <p className="muted small">
+                For "blob:" videos and sites yt-dlp doesn't know, browse to the page in the{" "}
+                <button className="link" onClick={() => setView("browser")}>built-in browser</button> and click the
+                video. The app finds the stream behind it.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

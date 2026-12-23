@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blocker-status"
+description = "Enables the blocker_status command without any pre-configured scope."
+commands.allow = ["blocker_status"]
+
+[[permission]]
+identifier = "deny-blocker-status"
+description = "Denies the blocker_status command without any pre-configured scope."
+commands.deny = ["blocker_status"]

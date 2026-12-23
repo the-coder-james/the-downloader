@@ -1,0 +1,35 @@
+// Every app command is listed here. Because an app ACL manifest exists, Tauri
+// refuses any command that a capability does not grant explicitly. That keeps
+// the built-in browser (which loads untrusted remote pages) limited to the
+// two commands granted in capabilities/browser.json.
+const COMMANDS: &[&str] = &[
+    // main window
+    "get_settings",
+    "save_settings",
+    "tool_status",
+    "probe",
+    "start_download",
+    "cancel_download",
+    "list_jobs",
+    "clear_finished",
+    "browser_open",
+    "browser_navigate",
+    "browser_history",
+    "browser_reload",
+    "browser_close",
+    "list_detected",
+    "clear_detected",
+    "blocker_status",
+    "update_filter_lists",
+    // browser window (remote pages)
+    "report_media",
+    "page_config",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
+}

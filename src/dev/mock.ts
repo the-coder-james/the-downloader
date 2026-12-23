@@ -1,0 +1,105 @@
+// Browser-only preview: when the UI runs in a normal browser (`npm run dev`,
+// no Tauri), answer the backend commands with sample data so every screen can
+// be looked at and styled. Never included in the Tauri app.
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { BlockerStatus, DetectedMedia, JobInfo, ProbeResult, Settings } from "../lib/api";
+
+const now = Date.now();
+const settings: Settings = {
+  downloadDir: "/Users/you/Downloads",
+  ytdlpPath: "",
+  ffmpegPath: "",
+  defaultQuality: "best",
+  container: "mp4",
+  audioFormat: "mp3",
+  cookieSource: "builtin",
+  blockAds: true,
+  blockMalware: true,
+  blockPopups: true,
+  adAllowlist: [],
+  maxConcurrent: 3,
+  homePage: "https://duckduckgo.com/",
+  showOverlay: true,
+};
+
+const page = "https://videos.example.com/watch/sunset-timelapse";
+const detected: DetectedMedia[] = [
+  { id: "d1", url: "https://cdn.example.net/v/8f2c/master.m3u8?sig=abc", kind: "hls", mime: "application/vnd.apple.mpegurl", pageUrl: page, pageTitle: "Sunset timelapse over the bay", frameUrl: page, detectedAt: now - 40_000 },
+  { id: "d2", url: "https://cdn.example.net/v/8f2c/manifest.mpd", kind: "dash", mime: "application/dash+xml", pageUrl: page, pageTitle: "Sunset timelapse over the bay", frameUrl: page, detectedAt: now - 35_000 },
+  { id: "d3", url: "https://cdn.example.net/promo/teaser-720.mp4", kind: "video", mime: null, pageUrl: page, pageTitle: "Sunset timelapse over the bay", frameUrl: page, detectedAt: now - 20_000 },
+];
+
+const jobs: JobInfo[] = [
+  { id: "j1", url: page, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null },
+  { id: "j2", url: "https://example.org/talk", title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null },
+  { id: "j3", url: "https://example.org/clip", title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 },
+  { id: "j4", url: "https://example.org/private", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "HTTP Error 403: Forbidden. Sign in in the built-in browser and try again.", createdAt: now - 200_000, finishedAt: now - 190_000 },
+];
+
+const probe: ProbeResult = {
+  sourceUrl: page, referer: null, title: "Sunset timelapse over the bay", thumbnail: null, duration: 754,
+  extractor: "Generic", webpageUrl: page, uploader: "Example Studio", isLive: false, playlistCount: null, drmRemoved: false,
+  formats: [
+    { id: "hls-1080", ext: "mp4", width: 1920, height: 1080, fps: 30, vcodec: "avc1.640028", acodec: "mp4a.40.2", filesize: 231_000_000, tbr: 5000, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
+    { id: "hls-720", ext: "mp4", width: 1280, height: 720, fps: 30, vcodec: "avc1.64001f", acodec: "mp4a.40.2", filesize: 120_000_000, tbr: 2800, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
+    { id: "hls-480", ext: "mp4", width: 854, height: 480, fps: 30, vcodec: "avc1.64001e", acodec: "mp4a.40.2", filesize: 61_000_000, tbr: 1400, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
+    { id: "audio-128", ext: "m4a", width: null, height: null, fps: null, vcodec: null, acodec: "mp4a.40.2", filesize: 12_000_000, tbr: 128, abr: 128, protocol: "m3u8_native", note: null, kind: "audio" },
+  ],
+};
+
+const blocker: BlockerStatus = {
+  adsEnabled: true, malwareEnabled: true, blockedAds: 1284, blockedMalware: 2, updating: false, ready: true,
+  lists: [
+    { id: "easylist", name: "EasyList", category: "ads", downloaded: true, updatedAt: now - 3_600_000 },
+    { id: "easyprivacy", name: "EasyPrivacy", category: "ads", downloaded: true, updatedAt: now - 3_600_000 },
+    { id: "urlhaus", name: "URLhaus malware domains", category: "malware", downloaded: true, updatedAt: now - 3_600_000 },
+  ],
+  recent: [],
+};
+
+export function installMock() {
+  // Let the real event API register listeners without a backend.
+  (window as unknown as { __TAURI_EVENT_PLUGIN_INTERNALS__: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => {},
+  };
+  mockIPC(async (cmd, args) => {
+    switch (cmd) {
+      case "get_settings": return settings;
+      case "save_settings": return (args as { settings: Settings }).settings;
+      case "tool_status": return { tools: [
+        { name: "yt-dlp", path: "/opt/homebrew/bin/yt-dlp", version: "2026.12.01", required: true, purpose: "Finds and downloads the video" },
+        { name: "ffmpeg", path: "/opt/homebrew/bin/ffmpeg", version: "ffmpeg version 8.1.1", required: true, purpose: "Joins video and audio, converts formats" },
+        { name: "deno", path: null, version: null, required: false, purpose: "JavaScript runtime yt-dlp needs for YouTube" },
+      ] };
+      case "list_jobs": return jobs;
+      case "list_detected": return detected;
+      case "blocker_status": return blocker;
+      case "probe": await new Promise((r) => setTimeout(r, 600)); return probe;
+      case "browser_open": case "browser_navigate": return page;
+      case "plugin:event|listen": return Math.floor(Math.random() * 1e6);
+      default: return null;
+    }
+  });
+}
+
+/** ?view=browser|queue|settings and ?pick=1 open a screen directly in the preview. */
+export async function applyPreviewParams() {
+  const { useApp } = await import("../store");
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view");
+  if (view === "browser" || view === "queue" || view === "settings" || view === "download") {
+    useApp.setState({ view });
+  }
+  if (view === "browser") {
+    useApp.setState({ browser: { url: page, title: "Sunset timelapse over the bay", loading: false, open: true } });
+  }
+  if (q.get("probe")) void useApp.getState().runProbe(page);
+  if (q.get("pick")) {
+    useApp.setState({
+      picked: {
+        pageUrl: page, pageTitle: "Sunset timelapse over the bay", frameUrl: page, directUrl: null,
+        isBlob: true, width: 1920, height: 1080, duration: 754, candidates: detected,
+      },
+    });
+  }
+}

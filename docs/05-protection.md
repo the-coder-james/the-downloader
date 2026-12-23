@@ -1,0 +1,61 @@
+# Ad and malware protection
+
+The built-in browser visits sites that host video, and many of those are full of aggressive ads, pop-unders and fake "download" buttons. Protection is on by default and has five layers.
+
+| Layer | What it stops | Where | Setting |
+|---|---|---|---|
+| 1. Host blocking in the proxy | Connections to ad, tracker, malware and phishing hosts, including from iframes, scripts, images and WebSockets | `proxy.rs` + `blocker.rs` | Ads and trackers / Malware and phishing |
+| 2. Navigation check | The page itself, or an iframe, moving to a known dangerous site | `browser.rs` `on_navigation` | Malware and phishing |
+| 3. Pop-up blocking | `window.open` and `target=_blank` pop-ups and pop-unders | `browser.rs` `on_new_window` | Pop-ups (the notice has "Open it") |
+| 4. Download policy | Drive-by downloads of installers, archives and scripts | `browser.rs` `on_download` | Always on: only media is accepted, and it goes to yt-dlp |
+| 5. Cosmetic filtering | Empty ad boxes and "sponsored" blocks left on the page | `detector.js` + `cosmetic_css()` | Ads and trackers |
+
+## How host blocking works
+
+The browser window is created with `proxy_url(http://127.0.0.1:<random port>)`. Every request goes to the local proxy:
+
+- **HTTPS**: the webview sends `CONNECT host:443`. The proxy builds `https://host/` and asks the blocker. If blocked, it answers `403` and the browser shows the resource as failed. If allowed, it opens a TCP connection and copies bytes both ways. **TLS is never decrypted** and no certificate is installed.
+- **Plain HTTP**: the request carries the full URL, so the whole URL is checked. The request is rewritten to origin form and sent with `Connection: close`, so a reused client connection can never reach a host that was not checked.
+
+The blocker holds two [adblock-rust](https://github.com/brave/adblock-rust) engines:
+
+- **Malware engine** (URLhaus, phishing, HaGeZi TIF mini). Checked first, always enforced when "Malware and phishing" is on, even on sites where ads are allowed.
+- **Ad engine** (EasyList, EasyPrivacy, Peter Lowe). The page currently shown is the "source" for first/third-party rules (`$third-party`). The host of the page you opened is never ad-blocked, so visiting a site always works. Sites in "Allow ads on" skip this engine.
+
+Counters and the last 50 blocked hosts feed the shield in the Browser view and the sidebar.
+
+## Lists and updates
+
+- Downloaded on first start and refreshed when any is older than 4 days ("Update now" in Settings forces it).
+- A list that fails to download keeps its previous copy. A response with almost no rules counts as a failure (protects against captive portals and error pages).
+- Engines are rebuilt on a worker thread and swapped in at once. Browsing never waits.
+- Before the first download, a small built-in list of well-known ad and pop-under networks is used.
+- No browsing data leaves the machine: lookups happen locally against the downloaded lists.
+
+## Honest limits
+
+| Limit | Why | Plan |
+|---|---|---|
+| Ads from the site's own host are not blocked over HTTPS (for example YouTube ads, first-party ad paths) | The proxy only sees host names for HTTPS | Phase 4: full-URL blocking with WebView2 `WebResourceRequested` and WebKit content rule lists |
+| Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) are only fully applied to plain HTTP | Same reason | Phase 4 |
+| No uBlock-style scriptlets (anti-adblock defusers) | They need a resource bundle and careful sandboxing | Phase 4, opt-in |
+| Cosmetic CSS is applied on page load, not on single-page-app navigation | No `pushState` hook yet | Phase 2 |
+| Cosmetic CSS is top frame only | Subframes lack IPC | Phase 4 (relay through the top frame) |
+| Malware lists are domain lists | Misses brand-new or compromised legitimate sites | Optional Safe Browsing lookup (opt-in, phase 4) |
+| Pop-up blocking blocks every `window.open`, including wanted ones | Simple, safe default | The notice offers "Open it"; a per-site setting later |
+
+## Testing it
+
+Automated (`cargo test`):
+
+- `blocker::tests`: ad host blocked, page host never blocked, malware blocked with ads off, allow-list, counters.
+- `proxy::tests::tunnels_allowed_hosts_and_refuses_blocked_ones`: real sockets. An allowed CONNECT tunnels bytes to a local echo server; ad and malware CONNECTs get `403`; a plain-HTTP ad URL gets `403`.
+
+Manual check against the running app's proxy (the port is in `lsof -iTCP -sTCP:LISTEN | grep the-down`):
+
+```sh
+curl -x http://127.0.0.1:<port> -I https://securepubads.g.doubleclick.net/   # 403 from the proxy
+curl -x http://127.0.0.1:<port> -I https://example.com/                      # 200
+```
+
+Done on 2026-12-23 with the real lists: the ad host and a URLhaus malware domain got 403, and example.com passed.

@@ -1,0 +1,371 @@
+// The Downloader: media detector.
+//
+// Injected at document start into every frame of the built-in browser. It
+// never changes what the page loads. It only watches for media:
+//   * network requests (fetch, XHR, Resource Timing) for manifests (.m3u8,
+//     .mpd) and media files, by extension or Content-Type;
+//   * <video>/<audio> elements and their real (non-blob) sources;
+//   * MediaSource-backed "blob:" videos, which are fed from those manifests;
+//   * EME (DRM) use, so the app can warn that a video may be protected.
+// It also draws a "Download this video" button over videos the pointer is on.
+//
+// Subframes post what they find to the top frame, which forwards it to the
+// app. The token only filters out unrelated messages: it is not a security
+// boundary. The app validates every report.
+(function () {
+  'use strict';
+  if (window.__tdlInstalled) return;
+  try {
+    Object.defineProperty(window, '__tdlInstalled', { value: true });
+  } catch (_) {
+    return;
+  }
+  if (!/^https?:$/.test(location.protocol)) return;
+
+  var TOKEN = '__TDL_TOKEN__';
+  var isTop = window === window.top;
+  var MEDIA_EXT = /\.(m3u8|mpd|mp4|webm|mov|m4v|mkv|flv|ogv|m4a|mp3|ogg|opus|wav|flac)(?:[?#]|$)/i;
+  var ISM = /\.isml?\/manifest/i;
+  var MEDIA_MIME = /(mpegurl|dash\+xml|^video\/|^audio\/)/i;
+  var SEGMENT_EXT = /\.(ts|m4s|m4f|cmfv|cmfa|vtt|key|aac)(?:[?#]|$)/i;
+  var SEGMENT_MIME = /(mp2t|iso\.segment|audio\/aac)/i;
+  var RANGE_PARAM = /[?&](range|bytestart|byterange)=/i;
+  var MAX_REPORTS = 250;
+
+  var seen = new Set();
+  var recent = [];
+  var reports = 0;
+  var overlayEnabled = true;
+
+  function invoke(cmd, args) {
+    var t = window.__TAURI_INTERNALS__;
+    if (!t || typeof t.invoke !== 'function') return Promise.reject(new Error('no ipc'));
+    return t.invoke(cmd, args);
+  }
+
+  function send(msg) {
+    msg.frameUrl = location.href;
+    if (isTop) {
+      invoke('report_media', { report: msg }).catch(function () {});
+    } else {
+      try {
+        window.top.postMessage({ __tdl: TOKEN, msg: msg }, '*');
+      } catch (_) {}
+    }
+  }
+
+  if (isTop) {
+    // Registered before any page script, so our messages can be hidden from
+    // the page's own listeners.
+    window.addEventListener(
+      'message',
+      function (e) {
+        var d = e.data;
+        if (!d || d.__tdl !== TOKEN || typeof d.msg !== 'object') return;
+        e.stopImmediatePropagation();
+        invoke('report_media', { report: d.msg }).catch(function () {});
+      },
+      true
+    );
+  }
+
+  function absolute(u) {
+    try {
+      return new URL(u, location.href).href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function consider(rawUrl, mime, kind) {
+    if (!rawUrl || reports >= MAX_REPORTS) return;
+    var url = absolute(String(rawUrl));
+    if (!url || !/^https?:/i.test(url)) return;
+    if (SEGMENT_EXT.test(url) || RANGE_PARAM.test(url)) return;
+    if (mime && SEGMENT_MIME.test(mime)) return;
+    var byExt = MEDIA_EXT.test(url) || ISM.test(url);
+    var byMime = !!mime && MEDIA_MIME.test(mime);
+    if (!byExt && !byMime) return;
+    if (seen.has(url)) return;
+    seen.add(url);
+    reports++;
+    recent.push(url);
+    if (recent.length > 40) recent.shift();
+    send({ kind: kind || 'stream', url: url, mime: mime || null, title: document.title || null });
+  }
+
+  // ---- network: fetch ----
+  var nativeFetch = window.fetch;
+  if (typeof nativeFetch === 'function') {
+    var wrappedFetch = function fetch(input) {
+      var p = nativeFetch.apply(this, arguments);
+      try {
+        var u = typeof input === 'string' ? input : input && input.url ? input.url : String(input);
+        consider(u, null);
+        p.then(
+          function (r) {
+            try {
+              var ct = r.headers.get('content-type');
+              if (ct) consider(r.url || u, ct);
+            } catch (_) {}
+          },
+          function () {}
+        );
+      } catch (_) {}
+      return p;
+    };
+    try {
+      Object.defineProperty(wrappedFetch, 'toString', {
+        value: function () {
+          return nativeFetch.toString();
+        }
+      });
+    } catch (_) {}
+    window.fetch = wrappedFetch;
+  }
+
+  // ---- network: XMLHttpRequest ----
+  var xhrProto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+  if (xhrProto && xhrProto.open) {
+    var nativeOpen = xhrProto.open;
+    xhrProto.open = function (method, url) {
+      try {
+        var u = String(url);
+        consider(u, null);
+        this.addEventListener(
+          'load',
+          function () {
+            try {
+              var ct = this.getResponseHeader('content-type');
+              if (ct) consider(this.responseURL || u, ct);
+            } catch (_) {}
+          },
+          { once: true }
+        );
+      } catch (_) {}
+      return nativeOpen.apply(this, arguments);
+    };
+  }
+
+  // ---- network: everything else the page loads (incl. <video src>) ----
+  try {
+    new PerformanceObserver(function (list) {
+      list.getEntries().forEach(function (e) {
+        consider(e.name, null);
+      });
+    }).observe({ type: 'resource', buffered: true });
+  } catch (_) {}
+
+  // ---- blob: and MediaSource ----
+  var blobKinds = new Map();
+  var nativeCreateObjectURL = URL.createObjectURL;
+  URL.createObjectURL = function (obj) {
+    var u = nativeCreateObjectURL.apply(this, arguments);
+    try {
+      if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource) blobKinds.set(u, 'mse');
+      else if (obj instanceof Blob && /^(video|audio)\//.test(obj.type)) blobKinds.set(u, 'blob');
+    } catch (_) {}
+    return u;
+  };
+
+  // ---- DRM (EME): only noted, never touched ----
+  if (navigator.requestMediaKeySystemAccess) {
+    var nativeRmksa = navigator.requestMediaKeySystemAccess;
+    var drmReported = false;
+    navigator.requestMediaKeySystemAccess = function (keySystem) {
+      if (!drmReported) {
+        drmReported = true;
+        send({ kind: 'drm', url: null, mime: String(keySystem).slice(0, 100), title: document.title || null });
+      }
+      return nativeRmksa.apply(navigator, arguments);
+    };
+  }
+
+  // ---- media elements ----
+  function considerElement(el) {
+    var src = el.currentSrc || el.src;
+    if (src && !/^(blob|data|mediastream):/i.test(src)) {
+      consider(src, el.tagName === 'AUDIO' ? 'audio/element' : 'video/element', 'element');
+    }
+    var sources = el.querySelectorAll('source');
+    for (var i = 0; i < sources.length; i++) {
+      if (sources[i].src) consider(sources[i].src, sources[i].type || null, 'element');
+    }
+  }
+  ['loadstart', 'loadedmetadata', 'play'].forEach(function (type) {
+    document.addEventListener(
+      type,
+      function (e) {
+        var t = e.target;
+        if (t instanceof HTMLMediaElement) considerElement(t);
+      },
+      true
+    );
+  });
+
+  // ---- the "Download this video" button ----
+  var host = null;
+  var btn = null;
+  var current = null;
+  var hideTimer = 0;
+  var lastMove = 0;
+
+  function css(el, props) {
+    for (var k in props) el.style.setProperty(k, props[k], 'important');
+  }
+
+  function ensureButton() {
+    if (btn) return btn;
+    // Styles go through the CSSOM so a strict page CSP cannot block them.
+    host = document.createElement('tdl-overlay');
+    css(host, { all: 'initial', position: 'fixed', top: '0', left: '0', width: '0', height: '0', 'z-index': '2147483647' });
+    var root = host.attachShadow({ mode: 'closed' });
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '\u2B07  Download this video';
+    css(btn, {
+      all: 'initial',
+      position: 'fixed',
+      display: 'none',
+      cursor: 'pointer',
+      'font-family': '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+      'font-size': '13px',
+      'font-weight': '600',
+      'line-height': '1',
+      color: '#ffffff',
+      background: '#6d28d9',
+      padding: '8px 12px',
+      'border-radius': '8px',
+      'box-shadow': '0 2px 10px rgba(0,0,0,.4)',
+      'white-space': 'nowrap',
+      'z-index': '2147483647'
+    });
+    btn.addEventListener('mouseenter', function () {
+      clearTimeout(hideTimer);
+      css(btn, { background: '#5b21b6' });
+    });
+    btn.addEventListener('mouseleave', function () {
+      css(btn, { background: '#6d28d9' });
+      scheduleHide();
+    });
+    btn.addEventListener(
+      'click',
+      function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) pick(current);
+      },
+      true
+    );
+    root.appendChild(btn);
+    (document.documentElement || document.body).appendChild(host);
+    return btn;
+  }
+
+  function videoAt(x, y) {
+    var vids = document.getElementsByTagName('video');
+    var best = null;
+    var bestArea = 0;
+    for (var i = 0; i < vids.length; i++) {
+      var r = vids[i].getBoundingClientRect();
+      if (r.width < 120 || r.height < 70) continue;
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      var area = r.width * r.height;
+      if (area > bestArea) {
+        best = vids[i];
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  function show(v) {
+    var b = ensureButton();
+    if (!host.isConnected) (document.documentElement || document.body).appendChild(host);
+    current = v;
+    clearTimeout(hideTimer);
+    var r = v.getBoundingClientRect();
+    css(b, { display: 'block' });
+    var w = b.offsetWidth || 180;
+    css(b, {
+      top: Math.max(6, r.top + 10) + 'px',
+      left: Math.max(6, Math.min(window.innerWidth - w - 6, r.right - w - 10)) + 'px'
+    });
+    scheduleHide(2500);
+  }
+
+  function scheduleHide(ms) {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      if (btn) css(btn, { display: 'none' });
+    }, ms || 600);
+  }
+
+  document.addEventListener(
+    'mousemove',
+    function (e) {
+      if (!overlayEnabled) return;
+      var now = Date.now();
+      if (now - lastMove < 100) return;
+      lastMove = now;
+      var v = videoAt(e.clientX, e.clientY);
+      if (v) show(v);
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener(
+    'scroll',
+    function () {
+      if (btn) css(btn, { display: 'none' });
+    },
+    { capture: true, passive: true }
+  );
+
+  function pick(v) {
+    var src = v.currentSrc || v.src || '';
+    var isBlob = /^blob:/i.test(src);
+    considerElement(v);
+    send({
+      kind: 'picked',
+      url: isBlob || !src ? null : absolute(src),
+      isBlob: isBlob,
+      mime: isBlob ? blobKinds.get(src) || null : null,
+      title: document.title || null,
+      candidates: recent.slice(-30),
+      width: v.videoWidth || null,
+      height: v.videoHeight || null,
+      duration: isFinite(v.duration) ? v.duration : null
+    });
+    if (btn) {
+      btn.textContent = '\u2713  Sent to The Downloader';
+      setTimeout(function () {
+        if (btn) btn.textContent = '\u2B07  Download this video';
+      }, 1800);
+    }
+  }
+
+  // ---- cosmetic filtering (top frame only) ----
+  function addCss(text) {
+    try {
+      var sheet = new CSSStyleSheet();
+      sheet.replaceSync(text);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+      return;
+    } catch (_) {}
+    try {
+      var s = document.createElement('style');
+      s.textContent = text;
+      (document.head || document.documentElement).appendChild(s);
+    } catch (_) {}
+  }
+
+  if (isTop) {
+    invoke('page_config', {})
+      .then(function (cfg) {
+        if (!cfg) return;
+        overlayEnabled = cfg.overlay !== false;
+        if (cfg.css) addCss(cfg.css);
+      })
+      .catch(function () {});
+  }
+})();

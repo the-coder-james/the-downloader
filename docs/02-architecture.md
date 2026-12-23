@@ -1,0 +1,220 @@
+# Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph App["The Downloader (one Tauri v2 process)"]
+    direction TB
+    UI["Main window<br/>React UI (local, trusted)"]
+    Core["Rust core<br/>commands · jobs · settings"]
+    Blocker["Blocker<br/>adblock-rust engines<br/>(ads, malware)"]
+    Proxy["Local proxy<br/>127.0.0.1:random<br/>CONNECT, no TLS decryption"]
+    BW["Browser window<br/>remote pages (untrusted)<br/>+ injected detector.js"]
+  end
+  YTDLP["yt-dlp<br/>(child process)"]
+  FF["ffmpeg"]
+  Web(("Websites / CDNs"))
+  Lists(("Filter list CDNs"))
+
+  UI -- "invoke (all app commands)" --> Core
+  Core -- "events: job-updated, media-detected…" --> UI
+  BW -- "invoke: report_media, page_config ONLY" --> Core
+  Core -- "open / navigate / eval" --> BW
+  BW -- "all traffic" --> Proxy
+  Proxy -- "check host" --> Blocker
+  Proxy -- "tunnel if allowed" --> Web
+  Core -- "spawn, read progress" --> YTDLP
+  YTDLP --> FF
+  YTDLP --> Web
+  Blocker -- "update every 4 days" --> Lists
+```
+
+The app is one Tauri process with two windows, a Rust core and child processes:
+
+| Part | Where | Trust | Job |
+|---|---|---|---|
+| Main window | `src/` (React 19, TypeScript, zustand) | Trusted, local assets only | All UI: paste a link, browser controls, found media, downloads, settings |
+| Rust core | `src-tauri/src/` | Trusted | Commands, state, yt-dlp jobs, settings, cookies |
+| Browser window | `src-tauri/src/browser.rs` | **Untrusted** (any website) | Shows websites; the detector script runs in every frame |
+| Detector script | `src-tauri/src/detector.js` | Runs inside untrusted pages | Finds media, draws the "Download this video" button, applies cosmetic CSS |
+| Local proxy | `src-tauri/src/proxy.rs` | Trusted | All browser traffic goes through it; refuses blocked hosts |
+| Blocker | `src-tauri/src/blocker.rs` | Trusted | Two adblock-rust engines, list updates, counters |
+| yt-dlp / ffmpeg | External binaries | Trusted tools, untrusted input | Probe (`-J`) and download |
+
+## Main flows
+
+### 1. Paste a link
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant UI as Main window
+  participant C as Rust core
+  participant Y as yt-dlp
+  U->>UI: paste URL, "Find video"
+  UI->>C: probe({url})
+  C->>Y: yt-dlp -J --no-playlist [cookies] -- URL
+  Y-->>C: JSON (title, formats, has_drm…)
+  C-->>UI: ProbeResult (DRM formats removed)
+  U->>UI: pick quality / exact format, "Download"
+  UI->>C: start_download({url, formatId | quality, referer})
+  C-->>UI: JobInfo (queued)
+  C->>Y: yt-dlp -f … --progress-template TDLP|… -- URL
+  loop while running
+    Y-->>C: TDLP|downloading|bytes|total|…
+    C-->>UI: event job-updated (≤ 5/s)
+  end
+  Y-->>C: TDLPP|…|Merger, TDLFILE:/path
+  C-->>UI: job-updated (done, filePath)
+```
+
+### 2. Click a video in the built-in browser
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant P as Page (+ detector.js)
+  participant C as Rust core
+  participant UI as Main window
+  participant Y as yt-dlp
+  P->>P: player fetches master.m3u8 (fetch hook sees it)
+  P->>C: report_media({kind: stream, url, mime})
+  C->>C: validate, classify (hls), de-duplicate
+  C-->>UI: media-detected
+  U->>P: hover video, click "Download this video"
+  P->>C: report_media({kind: picked, isBlob, candidates})
+  C-->>UI: media-picked (candidates ranked, manifests first)
+  UI->>C: probe(stream 1), probe(stream 2), probe(page URL) in parallel
+  C->>Y: yt-dlp -J (x3, with --referer = frame URL)
+  UI->>UI: show best answer (site extractor > stream > generic)
+  U->>UI: Download
+  Note over UI,Y: then as in flow 1
+```
+
+### 3. Blocking
+
+```mermaid
+sequenceDiagram
+  participant W as Browser webview
+  participant X as Local proxy
+  participant B as Blocker
+  participant S as Site
+  W->>X: CONNECT ads.example:443
+  X->>B: check("https://ads.example/")
+  B-->>X: Ads
+  X-->>W: 403 (connection refused, counted)
+  W->>X: CONNECT cdn.site:443
+  X->>B: check
+  B-->>X: allow
+  X->>S: TCP connect
+  X-->>W: 200, then a blind encrypted tunnel
+```
+
+Navigation (`on_navigation`), pop-ups (`on_new_window`) and native downloads (`on_download`) are checked in Rust before they happen. See [05-protection.md](05-protection.md).
+
+## Security model
+
+The browser window loads hostile content, so the design limits what a page can reach:
+
+1. **IPC allow-list.** `build.rs` declares an app ACL manifest that lists every command. Because one exists, Tauri refuses any command a capability does not grant. Checked in `tauri` 2.13.1, `webview/mod.rs`: when an app manifest exists, or the caller is remote, an unmatched ACL means rejection.
+   - `capabilities/main.json` → window `main` gets the app commands plus `dialog:allow-open` and the opener permissions.
+   - `capabilities/browser.json` → window `browser`, remote `https://*` and `http://*`, gets **only** `report_media` and `page_config`. No events, no plugins, no file system.
+   - Both commands also check the webview label in Rust (defence in depth).
+2. **Everything from a page is data.** Reports are size-limited, URLs must parse as http(s), kinds are allow-listed, and the list is capped at 300 entries. A hostile page can at worst add junk entries to "Found media". Nothing is downloaded without a user click.
+3. **No argument injection.** yt-dlp gets the URL after `--`; format ids must match `[A-Za-z0-9._-]{1,64}` or the preset is used; referer URLs are re-parsed.
+4. **No app origin for remote pages.** Navigations to `tauri.localhost`, `ipc.localhost`, `asset.localhost`, `file:` and other non-web schemes are refused.
+5. **Separate profile.** The browser has its own data folder (and `profile_identifier` on macOS), so site cookies never mix with the app UI, and the proxy setting never touches the main window.
+6. **Cookies stay local.** With "Built-in browser" sign-ins, cookies are written to a temporary `cookies.txt` (`0600` on Unix) for one yt-dlp run and deleted afterwards (`CookieFile` drop guard).
+7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate.
+8. **Main window CSP.** `default-src 'self'`; images may come from https (for thumbnails); connections only to the IPC.
+9. **Non-video downloads are refused** in the browser window (installers and archives are a classic malware route); media downloads are handed to yt-dlp instead.
+
+Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
+
+## Rust modules
+
+| File | Responsibility |
+|---|---|
+| `lib.rs` | Builder, plugin setup, state, background tasks (filter load/update, status ticker), command registration |
+| `commands.rs` | Every `#[tauri::command]`: input cleaning, which window may call what |
+| `state.rs` | `AppState`: settings, jobs, download slots (semaphore), found media, blocker, proxy port, page info |
+| `settings.rs` | `Settings` (camelCase JSON in the app config folder), `sanitize()` |
+| `tools.rs` | Finding yt-dlp, ffmpeg and deno (configured path → `PATH` → known folders), versions, child `PATH` |
+| `ytdlp.rs` | Probe (`-J` → `ProbeResult`, DRM filtering), format selectors, download arguments, templates |
+| `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel, part 1/2 tracking, error capture |
+| `browser.rs` | Browser window: proxy, profile, init script, navigation/pop-up/download policies, page and title tracking |
+| `detect.rs` | `MediaReport` validation, `classify()` (hls/dash/mss/video/audio, segments skipped), ranking, "picked" payloads |
+| `detector.js` | The injected script (see research doc) |
+| `proxy.rs` | Minimal HTTP/CONNECT proxy using tokio |
+| `blocker.rs` | Filter lists, two engines, host and URL checks, cosmetic CSS, counters, updates |
+| `cookies.rs` | Netscape `cookies.txt` export from the browser webview, or `--cookies-from-browser` |
+
+## Commands and events
+
+| Command | Caller | Purpose |
+|---|---|---|
+| `get_settings`, `save_settings` | main | Read and write settings (also reconfigures the blocker) |
+| `tool_status` | main | yt-dlp/ffmpeg/deno paths and versions |
+| `probe` | main | `yt-dlp -J` on a URL with optional referer |
+| `start_download`, `cancel_download`, `list_jobs`, `clear_finished` | main | Job control |
+| `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the browser window |
+| `list_detected`, `clear_detected` | main | Found media |
+| `blocker_status`, `update_filter_lists` | main | Shield status, list refresh |
+| `report_media` | **browser** | Detector reports: `stream`, `element`, `picked`, `drm` |
+| `page_config` | **browser** | Cosmetic CSS for the page, whether to show the button |
+
+| Event (to `main` only) | Payload |
+|---|---|
+| `job-updated` | `JobInfo` |
+| `media-detected` | `DetectedMedia` |
+| `media-picked` | `PickedVideo` |
+| `browser-state`, `browser-closed` | URL, title, loading |
+| `navigation-blocked` | URL, reason: `malware`, `popup`, `download` or `scheme` |
+| `blocker-status` | `BlockerStatus` (sent at most once a second, only on change) |
+| `drm-detected` | page URL, key system |
+
+## yt-dlp contract
+
+The core never scrapes human-readable output. It asks yt-dlp for machine-readable lines:
+
+```
+--progress-template "download:TDLP|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.format_id)s"
+--progress-template "postprocess:TDLPP|%(progress.status)s|%(progress.postprocessor)s"
+--print "video:TDLTITLE:%(title)s"
+--print "after_move:TDLFILE:%(filepath)s"
+--ignore-config --no-update --newline --progress --no-simulate
+```
+
+Missing values print as `NA`; byte counts can be floats. Both cases are handled and unit-tested. The format was checked against yt-dlp 2026.03.17 with a progressive MP4 and a public HLS test stream. `--ignore-config` keeps a user's own yt-dlp config from breaking the parsing.
+
+## Data on disk
+
+| What | Where (macOS shown; Tauri picks the right folder per OS) |
+|---|---|
+| Settings | `~/Library/Application Support/dev.thedownloader.desktop/settings.json` (config dir) |
+| Filter lists | `…/dev.thedownloader.desktop/filters/*.txt` (data dir) |
+| Browser profile | `…/dev.thedownloader.desktop/browser-profile/` (Windows/Linux); a WebKit profile on macOS |
+| Temporary cookies | `~/Library/Caches/dev.thedownloader.desktop/cookies/<uuid>.txt`, deleted after each run |
+| Downloads | The folder chosen in Settings (defaults to the OS Downloads folder) |
+
+The job history is kept in memory for now; saving it is phase 1.
+
+## Platform matrix
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Webview | WKWebView (WebKit) | WebView2 (Chromium) | WebKitGTK 4.1 |
+| Minimum | macOS 14 (for the per-webview proxy) | Windows 10/11 with WebView2 (preinstalled on 11) | webkit2gtk-4.1 (Ubuntu 22.04+, Fedora 36+) |
+| Proxy mechanism | `WKWebsiteDataStore.proxyConfigurations` | `--proxy-server` browser argument (separate data folder) | `NetworkProxySettings` on the browser's own web context |
+| Init script in iframes | Yes | Yes | Yes |
+| Cookie export | `cookies()` | `cookies()` on a worker thread (main-thread call deadlocks) | `cookies()` |
+| Packages | `.app`, `.dmg` | `.msi`, NSIS `.exe` | `.deb`, `.rpm`, AppImage |
+
+## Known limits of the prototype
+
+- The browser is a separate window with one tab. Embedding it in the main window needs Tauri's `unstable` multi-webview API (phase 2).
+- HTTPS ad blocking works on host names only. Ads served from the site's own host (YouTube ads, for example) are not blocked. Cosmetic filtering hides many leftover ad boxes. Full-URL blocking is phase 4.
+- The "Download this video" button misses `<video>` elements inside closed shadow roots and canvas-based players. "Get video from this page" and the "Found media" list still work there.
+- The number of downloads at once is fixed when the app starts.
+- yt-dlp and ffmpeg must be installed by the user. Bundling and auto-update are phase 1.

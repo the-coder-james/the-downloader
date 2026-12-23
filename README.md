@@ -1,0 +1,38 @@
+# The Downloader
+
+A cross-platform desktop app (macOS, Windows, Linux) that downloads web videos, including the `blob:` videos most modern players use. Paste a link, or browse to the page in the built-in browser and click the video.
+
+- **Link mode**: paste a page or stream URL (`.m3u8`, `.mpd`, `.mp4`); see title, thumbnail and every format; download at a preset quality, an exact format or audio only.
+- **Built-in browser**: a "Download this video" button appears on any video you point at. The app finds the stream behind the `blob:` player (HLS, DASH, Smooth Streaming or a plain file) and hands it to yt-dlp.
+- **Protection**: ads, trackers, malware and phishing sites, pop-ups and drive-by downloads are blocked in the built-in browser.
+- **Downloads**: a queue with live progress, cancel, retry, open and show in folder.
+
+Built with Tauri v2 (Rust) and React. Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg. DRM-protected video is not supported, by design.
+
+![The pick dialog after clicking a video](docs/images/pick.png)
+
+## Quick start
+
+```sh
+# 1. Tools the app uses
+brew install yt-dlp ffmpeg deno          # macOS (see docs for Windows/Linux)
+
+# 2. Run
+nvm use                                  # Node 24 (.nvmrc)
+npm install
+npm run tauri dev
+```
+
+Requirements: Rust (rustup) 1.85+, Node 22.12+, macOS 14+ / Windows 10–11 with WebView2 / Linux with WebKitGTK 4.1. Details in [docs/06-development.md](docs/06-development.md).
+
+## Docs
+
+Start with [docs/README.md](docs/README.md): research, architecture, tools, roadmap, protection design, development guide and decision records.
+
+## Status
+
+Phase 0 prototype. It builds and starts on macOS, and its parts are tested: 22 automated tests, the real yt-dlp output format, and the real filter lists through the running app's proxy. Nobody has clicked through the app's windows yet on any OS; that is the first task of phase 1. Next up is phase 1: managed yt-dlp/ffmpeg downloads, saved history, signed installers. See the [roadmap](docs/04-roadmap.md).
+
+## Responsible use
+
+Download only videos you have the right to save. The app does not remove DRM or other copy protection.
