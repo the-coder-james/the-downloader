@@ -5,7 +5,8 @@ import {
   errorText,
   type BlockedNavigation,
   type BlockerStatus,
-  type BrowserState,
+  type BrowserSnapshot,
+  type Tab,
   type DetectedMedia,
   type JobInfo,
   type PickedVideo,
@@ -16,6 +17,7 @@ import {
   type ToolProgress,
 } from "./lib/api";
 import { host } from "./lib/format";
+import { debugLog } from "./lib/log";
 
 export type View = "download" | "browser" | "queue" | "settings";
 
@@ -44,7 +46,7 @@ interface AppStore {
   jobs: Record<string, JobInfo>;
   detected: DetectedMedia[];
   blocker: BlockerStatus | null;
-  browser: BrowserState & { open: boolean };
+  browser: BrowserSnapshot;
   drmPages: string[];
   picked: PickedVideo | null;
   probe: ProbeState;
@@ -62,6 +64,8 @@ interface AppStore {
   resetProbe: () => void;
   closePicked: () => void;
   openBrowser: (url?: string) => Promise<void>;
+  /** Re-reads the tabs from Rust (events can arrive late or be missed). */
+  refreshBrowser: () => Promise<void>;
 }
 
 let toastId = 0;
@@ -76,7 +80,7 @@ export const useApp = create<AppStore>((set, get) => ({
   jobs: {},
   detected: [],
   blocker: null,
-  browser: { url: "", title: "", loading: false, open: false },
+  browser: { mode: "embedded", tabs: [], active: null },
   drmPages: [],
   picked: null,
   probe: { url: "", referer: null, loading: false, result: null, error: null },
@@ -85,6 +89,7 @@ export const useApp = create<AppStore>((set, get) => ({
   init: async () => {
     if (initialized) return;
     initialized = true;
+    debugLog("init: registering event listeners");
 
     await listen<JobInfo>("job-updated", (e) => {
       const prev = get().jobs[e.payload.id];
@@ -98,8 +103,10 @@ export const useApp = create<AppStore>((set, get) => ({
       set((s) => ({ detected: [...s.detected.slice(-299), e.payload] }));
     });
     await listen<PickedVideo>("media-picked", (e) => set({ picked: e.payload }));
-    await listen<BrowserState>("browser-state", (e) => set({ browser: { ...e.payload, open: true } }));
-    await listen("browser-closed", () => set({ browser: { url: "", title: "", loading: false, open: false } }));
+    await listen<BrowserSnapshot>("browser-state", (e) => {
+      debugLog(`browser-state: ${e.payload.tabs.length} tab(s), active ${e.payload.active}`);
+      set({ browser: e.payload });
+    });
     await listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload }));
     await listen<ToolProgress>("tool-progress", (e) => {
       const p = e.payload;
@@ -130,14 +137,16 @@ export const useApp = create<AppStore>((set, get) => ({
     });
 
     try {
-      const [settings, jobs, detected, blocker] = await Promise.all([
+      const [settings, jobs, detected, blocker, browser] = await Promise.all([
         api.getSettings(),
         api.listJobs(),
         api.listDetected(),
         api.blockerStatus(),
+        api.browserState(),
       ]);
       set({
         settings,
+        browser,
         jobs: Object.fromEntries(jobs.map((j) => [j.id, j])),
         detected,
         blocker,
@@ -214,10 +223,23 @@ export const useApp = create<AppStore>((set, get) => ({
 
   openBrowser: async (url) => {
     try {
-      const target = await api.browserOpen(url);
-      set((s) => ({ browser: { ...s.browser, url: target, open: true, loading: true } }));
+      await api.browserOpen(url);
     } catch (e) {
       get().notify({ kind: "error", text: errorText(e) });
     }
+    await get().refreshBrowser();
+  },
+
+  refreshBrowser: async () => {
+    try {
+      set({ browser: await api.browserState() });
+    } catch {
+      /* keep the last known state */
+    }
   },
 }));
+
+/** The tab whose page is shown (or the browser window's page). */
+export function activeTab(s: { browser: BrowserSnapshot }): Tab | undefined {
+  return s.browser.tabs.find((t) => t.id === s.browser.active);
+}

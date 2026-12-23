@@ -29,6 +29,11 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: Settings) -> CmdResult<Settings> {
     settings.sanitize();
     settings::save(&app, &settings)?;
+    if state.settings().browser_mode != settings.browser_mode {
+        // Tabs and the browser window can't move between modes: close them.
+        *state.settings.write().unwrap() = settings.clone();
+        browser::close_all(&app);
+    }
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
     state.slots.set_limit(settings.max_concurrent as usize);
     *state.settings.write().unwrap() = settings.clone();
@@ -266,42 +271,106 @@ pub fn open_logs(app: AppHandle) -> CmdResult<()> {
 }
 
 // ---------- built-in browser ----------
+// Async, so they never run on the main thread: creating a webview waits on it
+// (and deadlocks there on Windows).
 
 #[tauri::command]
-pub fn browser_open(app: AppHandle, state: State<'_, AppState>, url: Option<String>) -> CmdResult<String> {
+pub async fn browser_state(app: AppHandle) -> CmdResult<browser::BrowserSnapshot> {
+    Ok(browser::snapshot(&app))
+}
+
+/// Opens a page in the active tab (or a new one / the browser window).
+#[tauri::command]
+pub async fn browser_open(app: AppHandle, url: Option<String>) -> CmdResult<String> {
     let target = match url.filter(|u| !u.trim().is_empty()) {
-        Some(u) => browser::normalize_input(&u)?,
-        None => browser::normalize_input(&state.settings().home_page)?,
+        Some(u) => Some(browser::normalize_input(&u)?),
+        None => None,
     };
-    browser::open(&app, target.clone())?;
-    Ok(target.to_string())
+    browser::open(&app, target).await
 }
 
 #[tauri::command]
-pub fn browser_navigate(app: AppHandle, url: String) -> CmdResult<String> {
+pub async fn browser_navigate(app: AppHandle, url: String) -> CmdResult<String> {
     let target = browser::normalize_input(&url)?;
-    browser::open(&app, target.clone())?;
-    Ok(target.to_string())
+    browser::open(&app, Some(target)).await
 }
 
 #[tauri::command]
-pub fn browser_history(app: AppHandle, direction: String) -> CmdResult<()> {
+pub async fn browser_new_tab(app: AppHandle, url: Option<String>) -> CmdResult<String> {
+    let target = match url.filter(|u| !u.trim().is_empty()) {
+        Some(u) => Some(browser::normalize_input(&u)?),
+        None => None,
+    };
+    browser::new_tab(&app, target).await
+}
+
+#[tauri::command]
+pub async fn browser_select_tab(app: AppHandle, id: String) -> CmdResult<()> {
+    browser::select_tab(&app, &id)
+}
+
+#[tauri::command]
+pub async fn browser_close_tab(app: AppHandle, id: String) -> CmdResult<()> {
+    browser::close_tab(&app, &id)
+}
+
+#[tauri::command]
+pub async fn browser_history(app: AppHandle, direction: String) -> CmdResult<()> {
     let js = match direction.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
         _ => return Err("direction must be back or forward".into()),
     };
-    browser::window(&app)?.eval(js).map_err(|e| e.to_string())
+    browser::active_webview(&app)?.eval(js).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn browser_reload(app: AppHandle) -> CmdResult<()> {
-    browser::window(&app)?.reload().map_err(|e| e.to_string())
+pub async fn browser_reload(app: AppHandle) -> CmdResult<()> {
+    browser::active_webview(&app)?.reload().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn browser_close(app: AppHandle) -> CmdResult<()> {
-    browser::window(&app)?.close().map_err(|e| e.to_string())
+pub async fn browser_close(app: AppHandle) -> CmdResult<()> {
+    browser::close_all(&app);
+    Ok(())
+}
+
+/// Where the Browser view's page slot is (CSS pixels of the UI), and whether
+/// the active tab may be shown there. `viewport` is the UI's innerWidth, used
+/// to turn CSS pixels into window pixels when the UI is zoomed.
+#[tauri::command]
+pub async fn browser_set_layout(
+    app: AppHandle,
+    bounds: Option<browser::Bounds>,
+    viewport_width: Option<f64>,
+    visible: bool,
+) -> CmdResult<()> {
+    let scaled = match (bounds, viewport_width) {
+        (Some(b), Some(vw)) if vw > 0.0 => {
+            let window = app.get_window("main").ok_or("The main window is missing")?;
+            let factor = window.scale_factor().map_err(|e| e.to_string())?;
+            let logical_width = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(factor).width;
+            let zoom = (logical_width / vw).clamp(0.25, 5.0);
+            Some(browser::Bounds { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom })
+        }
+        (b, _) => b,
+    };
+    browser::set_layout(&app, scaled, visible);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn browser_zoom(app: AppHandle, step: String) -> CmdResult<f64> {
+    browser::zoom(&app, &step)
+}
+
+/// Opens the active page in the system's default browser.
+#[tauri::command]
+pub async fn browser_open_external(app: AppHandle) -> CmdResult<()> {
+    let w = browser::active_webview(&app)?;
+    let (url, _) = browser::page_of(&app, w.label());
+    let url = detect::clean_url(&url).ok_or("This page can't be opened outside the app")?;
+    app.opener().open_url(url.as_str(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -332,7 +401,7 @@ pub async fn update_filter_lists(state: State<'_, AppState>) -> CmdResult<Vec<St
 fn from_browser(webview: &Webview) -> CmdResult<()> {
     // The capability already limits these commands to the browser window;
     // this is a second check.
-    if webview.label() == browser::LABEL {
+    if browser::is_browser_label(webview.label()) {
         Ok(())
     } else {
         Err("not allowed".into())
@@ -342,17 +411,21 @@ fn from_browser(webview: &Webview) -> CmdResult<()> {
 #[tauri::command]
 pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>, report: MediaReport) -> CmdResult<()> {
     from_browser(&webview)?;
-    let page = state.page.read().unwrap().clone();
-    let page_url = if page.url.is_empty() {
-        webview.url().map(|u| u.to_string()).unwrap_or_default()
-    } else {
-        page.url
-    };
+    let (mut page_url, page_title) = browser::page_of(&app, webview.label());
+    if page_url.is_empty() {
+        page_url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+    }
 
     match report.kind.as_str() {
         "stream" | "element" => {
-            let added = detect::record(&mut state.detected.lock().unwrap(), &report, &page_url, &page.title);
+            let added = detect::record(&mut state.detected.lock().unwrap(), &report, &page_url, &page_title);
             if let Some(entry) = added {
+                log::info!(
+                    "found {} on {} (tab {})",
+                    entry.kind,
+                    url::Url::parse(&entry.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default(),
+                    webview.label()
+                );
                 let _ = app.emit_to("main", "media-detected", entry);
             }
         }
@@ -362,13 +435,16 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
                 &mut state.detected.lock().unwrap(),
                 &MediaReport { kind: "element".into(), ..report_clone(&report) },
                 &page_url,
-                &page.title,
+                &page_title,
             );
-            let picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page.title);
+            let picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page_title);
             let _ = app.emit_to("main", "media-picked", picked);
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.unminimize();
-                let _ = main.set_focus();
+            browser::focus_main(&app);
+        }
+        "navigated" => {
+            // history.pushState in a single-page app: same origin only.
+            if let Some(url) = report.url.as_deref() {
+                browser::spa_navigated(&app, webview.label(), url, report.title.as_deref());
             }
         }
         "drm" => {

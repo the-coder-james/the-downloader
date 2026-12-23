@@ -22,7 +22,7 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar inert={modal} />
-      <main className="content" inert={modal}>
+      <main className={view === "browser" ? "content flush" : "content"} inert={modal}>
         {!ready ? null : view === "download" ? (
           <DownloadView />
         ) : view === "browser" ? (

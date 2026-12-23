@@ -20,7 +20,8 @@ const SCREENS = [
   ["link (empty)", "/"],
   ["link (result)", "/?probe=1"],
   ["first run", "/?setup=1"],
-  ["browser", "/?view=browser"],
+  ["browser (tabs)", "/?view=browser"],
+  ["browser (no tabs)", "/?view=browser&empty=1"],
   ["pick dialog", "/?view=browser&pick=1"],
   ["downloads", "/?view=queue"],
   ["settings", "/?view=settings"],
@@ -84,8 +85,8 @@ async function keyboardChecks() {
 
   // Dialog: focus moves in, Tab stays in, Escape closes and returns focus.
   await page.goto(base + "/?view=browser", { waitUntil: "networkidle0" });
-  await page.waitForSelector(".media-list button");
-  await page.focus(".media-list li:first-child button");
+  await page.waitForSelector(".media-list li button");
+  await page.focus(".media-list li:first-child > button");
   await page.keyboard.press("Enter");
   await page.waitForSelector('[role="dialog"]');
   await new Promise((r) => setTimeout(r, 300));
@@ -108,6 +109,10 @@ async function keyboardChecks() {
   await page.keyboard.press("Escape");
   await page.waitForSelector('[role="dialog"]', { hidden: true });
   const back = await page.evaluate(() => !!document.activeElement?.closest(".media-list li:first-child"));
+
+  // Tabs: one Tab stop in the tab list, arrows switch.
+  const tabStops = await page.$$eval('[role="tab"]', (els) => els.filter((e) => e.tabIndex === 0).length);
+  check(tabStops === 1, "the tab list has one Tab stop");
   check(back, "Escape closes the dialog and returns focus to the button that opened it");
 
   // Toasts pause while hovered.

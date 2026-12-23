@@ -3,7 +3,7 @@
 A cross-platform desktop app (macOS, Windows, Linux) that downloads web videos, including the `blob:` videos most modern players use. Paste a link, or browse to the page in the built-in browser and click the video.
 
 - **Link mode**: paste a page or stream URL (`.m3u8`, `.mpd`, `.mp4`); see title, thumbnail and every format; download at a preset quality, an exact format or audio only.
-- **Built-in browser**: a "Download this video" button appears on any video you point at. The app finds the stream behind the `blob:` player (HLS, DASH, Smooth Streaming or a plain file) and hands it to yt-dlp.
+- **Built-in browser**: tabs inside the app window, with found streams listed beside the page. A "Download this video" button appears on any video you point at (or press Alt+Shift+D). The app finds the stream behind the `blob:` player (HLS, DASH, Smooth Streaming or a plain file) and hands it to yt-dlp.
 - **Protection**: ads, trackers, malware and phishing sites, pop-ups and drive-by downloads are blocked in the built-in browser.
 - **Downloads**: a queue with live progress, cancel, retry, open and show in folder, kept across restarts, with plain-language error messages.
 - **No setup**: on first run the app offers to download yt-dlp, ffmpeg and Deno from their official releases, verifies each checksum, and keeps yt-dlp up to date.
@@ -28,7 +28,7 @@ Start with [docs/README.md](docs/README.md): research, architecture, tools, road
 
 ## Status
 
-Phase 1 (ship-ready MVP) is in progress: managed tools, saved history, friendlier errors, logs and diagnostics, live concurrency changes and CI workflows are built. It builds and starts on macOS, and its parts are tested: 31 automated tests, plus a network test that downloads, verifies and runs the real tools. Still to do in phase 1: a manual click-through on macOS, Windows and Linux, code signing, and an accessibility pass. See the [roadmap](docs/04-roadmap.md).
+Phase 1 (ship-ready MVP) is in progress: managed tools, saved history, friendlier errors, logs and diagnostics, live concurrency changes and CI workflows are built. It builds and starts on macOS, and its parts are tested: 31 automated tests, plus a network test that downloads, verifies and runs the real tools. Still to do in phase 1: a manual click-through on macOS, Windows and Linux, and code signing. Phase 2 (browser tabs inside the main window) is in progress. See the [roadmap](docs/04-roadmap.md).
 
 ## Responsible use
 

@@ -1,5 +1,5 @@
 import { Download, Globe, ListVideo, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useApp, type View } from "../store";
+import { activeTab, useApp, type View } from "../store";
 
 /** What a badge count means, for screen readers. */
 const BADGE_MEANING: Partial<Record<View, string>> = { queue: "in progress", browser: "found on this page" };
@@ -16,12 +16,12 @@ export function Sidebar({ inert }: { inert?: boolean }) {
   const setView = useApp((s) => s.setView);
   const jobs = useApp((s) => s.jobs);
   const detected = useApp((s) => s.detected);
-  const browser = useApp((s) => s.browser);
+  const pageUrl = useApp((s) => activeTab(s)?.url ?? "");
   const blocker = useApp((s) => s.blocker);
   const tools = useApp((s) => s.tools);
 
   const active = Object.values(jobs).filter((j) => ["queued", "downloading", "processing"].includes(j.status)).length;
-  const found = browser.url ? detected.filter((d) => d.pageUrl === browser.url).length : 0;
+  const found = pageUrl ? detected.filter((d) => d.pageUrl === pageUrl).length : 0;
   const missing = tools.some((t) => t.required && !t.path);
   const badge: Partial<Record<View, number>> = { queue: active, browser: found };
 

@@ -10,7 +10,7 @@ flowchart LR
     Core["Rust core<br/>commands · jobs · settings"]
     Blocker["Blocker<br/>adblock-rust engines<br/>(ads, malware)"]
     Proxy["Local proxy<br/>127.0.0.1:random<br/>CONNECT, no TLS decryption"]
-    BW["Browser window<br/>remote pages (untrusted)<br/>+ injected detector.js"]
+    BW["Browser tabs<br/>child webviews of the main window<br/>remote pages (untrusted)<br/>+ injected detector.js"]
   end
   YTDLP["yt-dlp<br/>(child process)"]
   FF["ffmpeg"]
@@ -30,13 +30,13 @@ flowchart LR
   Blocker -- "update every 4 days" --> Lists
 ```
 
-The app is one Tauri process with two windows, a Rust core and child processes:
+The app is one Tauri process. The main window holds the UI webview and, in the default "embedded" mode, one child webview per browser tab (ADR-0008); in "window" mode the browser is a second window. Plus a Rust core and child processes:
 
 | Part | Where | Trust | Job |
 |---|---|---|---|
 | Main window | `src/` (React 19, TypeScript, zustand) | Trusted, local assets only | All UI: paste a link, browser controls, found media, downloads, settings |
 | Rust core | `src-tauri/src/` | Trusted | Commands, state, yt-dlp jobs, settings, cookies |
-| Browser window | `src-tauri/src/browser.rs` | **Untrusted** (any website) | Shows websites; the detector script runs in every frame |
+| Browser tabs | `src-tauri/src/browser.rs` | **Untrusted** (any website) | Show websites, as `tab-N` child webviews over the Browser view's slot (or one `browser` webview in its own window); the detector script runs in every frame |
 | Detector script | `src-tauri/src/detector.js` | Runs inside untrusted pages | Finds media, draws the "Download this video" button, applies cosmetic CSS |
 | Local proxy | `src-tauri/src/proxy.rs` | Trusted | All browser traffic goes through it; refuses blocked hosts |
 | Blocker | `src-tauri/src/blocker.rs` | Trusted | Two adblock-rust engines, list updates, counters |
@@ -118,8 +118,8 @@ Navigation (`on_navigation`), pop-ups (`on_new_window`) and native downloads (`o
 The browser window loads hostile content, so the design limits what a page can reach:
 
 1. **IPC allow-list.** `build.rs` declares an app ACL manifest that lists every command. Because one exists, Tauri refuses any command a capability does not grant. Checked in `tauri` 2.13.1, `webview/mod.rs`: when an app manifest exists, or the caller is remote, an unmatched ACL means rejection.
-   - `capabilities/main.json` → window `main` gets the app commands plus `dialog:allow-open` and the opener permissions.
-   - `capabilities/browser.json` → window `browser`, remote `https://*` and `http://*`, gets **only** `report_media` and `page_config`. No events, no plugins, no file system.
+   - `capabilities/main.json` → the `main` **webview** (not the window, which also holds the tabs) gets the app commands plus `dialog:allow-open`, `log:default` and zoom.
+   - `capabilities/browser.json` → webviews `tab-*` and `browser`, remote `https://*` and `http://*`, get **only** `report_media` and `page_config`. No events, no plugins, no file system.
    - Both commands also check the webview label in Rust (defence in depth).
 2. **Everything from a page is data.** Reports are size-limited, URLs must parse as http(s), kinds are allow-listed, and the list is capped at 300 entries. A hostile page can at worst add junk entries to "Found media". Nothing is downloaded without a user click.
 3. **No argument injection.** yt-dlp gets the URL after `--`; format ids must match `[A-Za-z0-9._-]{1,64}` or the preset is used; referer URLs are re-parsed.
@@ -145,7 +145,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `tools.rs` | Finding yt-dlp, ffmpeg and deno (custom path → app's copy → `PATH` → known folders), versions, child `PATH` |
 | `ytdlp.rs` | Probe (`-J` → `ProbeResult`, DRM filtering), format selectors, download arguments, templates |
 | `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel, part 1/2 tracking, error capture |
-| `browser.rs` | Browser window: proxy, profile, init script, navigation/pop-up/download policies, page and title tracking |
+| `browser.rs` | Tabs and the browser window: webview builder (proxy, profile, init script, navigation/pop-up/download policies), tab state, placement over the UI slot, zoom, SPA navigation |
 | `detect.rs` | `MediaReport` validation, `classify()` (hls/dash/mss/video/audio, segments skipped), ranking, "picked" payloads |
 | `detector.js` | The injected script (see research doc) |
 | `proxy.rs` | Minimal HTTP/CONNECT proxy using tokio |
@@ -166,10 +166,13 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `open_file`, `reveal_file` | main | Open a finished download, or show it in its folder. They take a job id, never a path |
 | `install_tool`, `check_tool_updates`, `remove_tool` | main | Managed tools |
 | `diagnostics`, `open_logs` | main | Support: redacted report, log folder |
-| `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the browser window |
+| `browser_state`, `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the active tab (or the browser window) |
+| `browser_new_tab`, `browser_select_tab`, `browser_close_tab` | main | Tabs (embedded mode) |
+| `browser_set_layout` | main | Where the page slot is and whether the tab may show (UI → Rust, CSS px corrected for UI zoom) |
+| `browser_zoom`, `browser_open_external` | main | Per-tab zoom; open the page in the system browser |
 | `list_detected`, `clear_detected` | main | Found media |
 | `blocker_status`, `update_filter_lists` | main | Shield status, list refresh |
-| `report_media` | **browser** | Detector reports: `stream`, `element`, `picked`, `drm` |
+| `report_media` | **browser** | Detector reports: `stream`, `element`, `picked`, `drm`, `navigated` (pushState, same origin only) |
 | `page_config` | **browser** | Cosmetic CSS for the page, whether to show the button |
 
 | Event (to `main` only) | Payload |
@@ -177,7 +180,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `job-updated` | `JobInfo` |
 | `media-detected` | `DetectedMedia` |
 | `media-picked` | `PickedVideo` |
-| `browser-state`, `browser-closed` | URL, title, loading |
+| `browser-state` | Mode, tabs (URL, title, loading, zoom), active tab |
 | `navigation-blocked` | URL, reason: `malware`, `popup`, `download` or `scheme` |
 | `blocker-status` | `BlockerStatus` (sent at most once a second, only on change) |
 | `drm-detected` | page URL, key system |
@@ -226,7 +229,8 @@ Missing values print as `NA`; byte counts can be floats. Both cases are handled 
 
 ## Known limits of the prototype
 
-- The browser is a separate window with one tab. Embedding it in the main window needs Tauri's `unstable` multi-webview API (phase 2).
+- Browser tabs use Tauri's `unstable` multi-webview API (ADR-0008). Checked on macOS only; Linux defaults to the separate window.
+- Native webviews draw above the HTML UI: anything that must cover the page hides the tab first.
 - HTTPS ad blocking works on host names only. Ads served from the site's own host (YouTube ads, for example) are not blocked. Cosmetic filtering hides many leftover ad boxes. Full-URL blocking is phase 4.
-- The "Download this video" button misses `<video>` elements inside closed shadow roots and canvas-based players. "Get video from this page" and the "Found media" list still work there.
+- The "Download this video" button misses `<video>` elements inside *closed* shadow roots and canvas-based players (open shadow roots are handled). "Get video from this page" and the "Found media" list still work there.
 - Installing the tools needs internet on first run (no offline installer yet).

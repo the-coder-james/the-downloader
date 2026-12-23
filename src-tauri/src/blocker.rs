@@ -135,8 +135,10 @@ pub struct Blocker {
     ads_enabled: AtomicBool,
     malware_enabled: AtomicBool,
     allowlist: RwLock<Vec<String>>,
-    /// Host of the page shown in the browser, for first/third-party matching.
+    /// Host of the page in the active tab, for first/third-party matching.
     page_host: RwLock<String>,
+    /// Hosts of every open tab: never ad-blocked, since the user opened them.
+    open_hosts: RwLock<Vec<String>>,
     blocked_ads: AtomicU64,
     blocked_malware: AtomicU64,
     updating: AtomicBool,
@@ -166,6 +168,7 @@ impl Blocker {
             malware_enabled: AtomicBool::new(malware),
             allowlist: RwLock::new(allowlist),
             page_host: RwLock::new(String::new()),
+            open_hosts: RwLock::new(Vec::new()),
             blocked_ads: AtomicU64::new(0),
             blocked_malware: AtomicU64::new(0),
             updating: AtomicBool::new(false),
@@ -181,8 +184,15 @@ impl Blocker {
         self.bump();
     }
 
+    /// The active tab's page, and the pages of all open tabs.
+    pub fn set_pages(&self, active: &str, all: &[String]) {
+        *self.page_host.write().unwrap() = host_of(active);
+        *self.open_hosts.write().unwrap() = all.iter().map(|u| host_of(u)).filter(|h| !h.is_empty()).collect();
+    }
+
+    #[cfg(test)]
     pub fn set_page(&self, url: &str) {
-        *self.page_host.write().unwrap() = host_of(url);
+        self.set_pages(url, &[url.to_string()]);
     }
 
     fn bump(&self) {
@@ -255,8 +265,10 @@ impl Blocker {
             return None;
         }
         let page_host = self.page_host.read().unwrap().clone();
-        // Never block the site the user chose to open.
-        if !page_host.is_empty() && host_matches(&host, &page_host) {
+        // Never block a site the user chose to open, in any tab.
+        if (!page_host.is_empty() && host_matches(&host, &page_host))
+            || self.open_hosts.read().unwrap().iter().any(|h| host_matches(&host, h))
+        {
             return None;
         }
         let source = if page_host.is_empty() { String::new() } else { format!("https://{page_host}/") };
@@ -447,6 +459,14 @@ mod tests {
         b.configure(true, true, vec!["news.example.org".into()]);
         b.set_page("https://news.example.org/a");
         assert_eq!(b.check("https://doubleclick.net/"), None);
+    }
+
+    #[test]
+    fn never_blocks_any_open_tab() {
+        let b = blocker_with("||doubleclick.net^\n||ads.example^", "");
+        b.set_pages("https://news.example.org/", &["https://news.example.org/".into(), "https://ads.example/".into()]);
+        assert_eq!(b.check("https://ads.example/"), None, "a background tab's own site loads");
+        assert_eq!(b.check("https://doubleclick.net/"), Some(Category::Ads));
     }
 
     #[test]

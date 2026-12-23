@@ -1,45 +1,116 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  ArrowLeft, ArrowRight, Download, Globe, LoaderCircle, MousePointerClick, RotateCw, ShieldCheck, Trash2,
-  TriangleAlert, X,
+  ArrowLeft, ArrowRight, Download, ExternalLink, Globe, LoaderCircle, Minus, MousePointerClick, Plus, RotateCw,
+  ShieldCheck, Trash2, TriangleAlert, X,
 } from "lucide-react";
-import { api, errorText, type DetectedMedia } from "../lib/api";
+import { api, errorText, type DetectedMedia, type Tab } from "../lib/api";
 import { KIND_LABEL, fileName, host, timeAgo } from "../lib/format";
-import { useApp } from "../store";
+import { activeTab, useApp } from "../store";
 import { ToolsSetup } from "../components/ToolsSetup";
 import { Segmented } from "../components/Segmented";
 
+/**
+ * Keeps the native page (a child webview drawn above this HTML) on the slot,
+ * and hides it whenever something must be on top: another view, the pick
+ * dialog, or no tab.
+ */
+function usePageSlot(visible: boolean) {
+  const slot = useRef<HTMLDivElement>(null);
+  const last = useRef("");
+
+  useEffect(() => {
+    let frame = 0;
+    const send = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const el = slot.current;
+        const r = el?.getBoundingClientRect();
+        const bounds = r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+        const key = JSON.stringify([bounds, window.innerWidth, visible && !!bounds]);
+        if (key === last.current) return;
+        last.current = key;
+        void api.browserSetLayout(bounds, window.innerWidth, visible && !!bounds).catch(() => {});
+      });
+    };
+    send();
+    const observer = new ResizeObserver(send);
+    if (slot.current) observer.observe(slot.current);
+    observer.observe(document.body);
+    window.addEventListener("resize", send);
+    // Layout above the slot can change (a notice appears): check again shortly.
+    const timer = window.setInterval(send, 500);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", send);
+      window.clearInterval(timer);
+    };
+  }, [visible]);
+
+  // Leaving the Browser view hides the page.
+  useEffect(
+    () => () => {
+      last.current = "";
+      void api.browserSetLayout(null, null, false).catch(() => {});
+    },
+    [],
+  );
+
+  return slot;
+}
+
+function tabLabel(t: Tab): string {
+  return t.title || (t.url ? host(t.url) : "New tab");
+}
+
 export function BrowserView() {
-  const browser = useApp((s) => s.browser);
+  const snap = useApp((s) => s.browser);
+  const tab = useApp(activeTab);
   const detected = useApp((s) => s.detected);
   const blocker = useApp((s) => s.blocker);
   const drmPages = useApp((s) => s.drmPages);
   const settings = useApp((s) => s.settings);
+  const picked = useApp((s) => s.picked);
   const openBrowser = useApp((s) => s.openBrowser);
   const notify = useApp((s) => s.notify);
-  const [address, setAddress] = useState(browser.url);
+  const [address, setAddress] = useState(tab?.url ?? "");
   const [scope, setScope] = useState<"page" | "all">("page");
+  const addressRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  useEffect(() => setAddress(browser.url), [browser.url]);
+  const embedded = snap.mode === "embedded";
+  const hasPage = snap.tabs.length > 0;
+  const slot = usePageSlot(embedded && hasPage && !picked);
 
+  useEffect(() => setAddress(tab?.url ?? ""), [tab?.id, tab?.url]);
+
+  const pageUrl = tab?.url ?? "";
   const list = useMemo(() => {
-    const items = scope === "page" && browser.url ? detected.filter((d) => d.pageUrl === browser.url) : detected;
+    const items = scope === "all" ? detected : pageUrl ? detected.filter((d) => d.pageUrl === pageUrl) : [];
     const order = { hls: 0, dash: 0, mss: 0, video: 1, audio: 2 } as const;
     return [...items].sort((a, b) => order[a.kind] - order[b.kind] || b.detectedAt - a.detectedAt);
-  }, [detected, scope, browser.url]);
+  }, [detected, scope, pageUrl]);
 
-  async function go(e: FormEvent) {
+  const refreshBrowser = useApp((s) => s.refreshBrowser);
+
+  // Events keep this current; re-read on entry and after every tab action too.
+  useEffect(() => {
+    void refreshBrowser();
+  }, [refreshBrowser]);
+
+  async function act(fn: () => Promise<unknown>) {
+    try {
+      await fn();
+    } catch (e) {
+      notify({ kind: "error", text: errorText(e) });
+    }
+    await refreshBrowser();
+  }
+
+  function go(e: FormEvent) {
     e.preventDefault();
     if (!address.trim()) return;
-    if (browser.open) {
-      try {
-        await api.browserNavigate(address);
-      } catch (err) {
-        notify({ kind: "error", text: errorText(err) });
-      }
-    } else {
-      await openBrowser(address);
-    }
+    void (hasPage ? act(() => api.browserNavigate(address)) : openBrowser(address));
   }
 
   function getMedia(d: DetectedMedia) {
@@ -59,158 +130,270 @@ export function BrowserView() {
   }
 
   function getFromPage() {
+    if (!tab) return;
     useApp.setState({
       picked: {
-        pageUrl: browser.url,
-        pageTitle: browser.title,
-        frameUrl: browser.url,
+        pageUrl: tab.url,
+        pageTitle: tab.title,
+        frameUrl: tab.url,
         directUrl: null,
         isBlob: false,
         width: null,
         height: null,
         duration: null,
-        candidates: detected.filter((d) => d.pageUrl === browser.url),
+        candidates: detected.filter((d) => d.pageUrl === tab.url),
       },
     });
   }
 
-  const pageHost = host(browser.url);
+  // Tabs: arrow keys move between them (WAI-ARIA tabs pattern).
+  function onTabKey(e: KeyboardEvent, index: number) {
+    const last = snap.tabs.length - 1;
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = index === last ? 0 : index + 1;
+    if (e.key === "ArrowLeft") next = index === 0 ? last : index - 1;
+    if (e.key === "Home") next = 0;
+    if (e.key === "End") next = last;
+    if (e.key === "Delete") {
+      e.preventDefault();
+      void act(() => api.browserCloseTab(snap.tabs[index].id));
+      return;
+    }
+    if (next == null) return;
+    e.preventDefault();
+    const id = snap.tabs[next].id;
+    void act(() => api.browserSelectTab(id));
+    tabRefs.current[id]?.focus();
+  }
+
+  // Ctrl/Cmd+T new tab, +W close tab, +L address bar (while the UI has focus).
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || picked) return;
+      const k = e.key.toLowerCase();
+      if (k === "t" && embedded) {
+        e.preventDefault();
+        void act(() => api.browserNewTab());
+      } else if (k === "w" && tab && embedded) {
+        e.preventDefault();
+        void act(() => api.browserCloseTab(tab.id));
+      } else if (k === "l") {
+        e.preventDefault();
+        addressRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedded, tab?.id, picked]);
+
+  const pageHost = host(pageUrl);
   const adsAllowedHere = !!settings?.adAllowlist.some((d) => pageHost === d || pageHost.endsWith(`.${d}`));
+  const zoom = tab?.zoom ?? 1;
 
   return (
-    <div className="view">
-      <header className="view-head">
-        <h1>Browser</h1>
-        <p className="muted">
-          Browse to a video and click <b>Download this video</b> on it, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>{" "}
-          in the page. The page opens in its own window; this panel controls it and lists the media it finds.
-        </p>
-      </header>
-
+    <div className="browser-view">
+      <h1 className="sr-only">Browser</h1>
       <ToolsSetup />
 
+      {embedded && hasPage && (
+        <div className="tabbar">
+          <div role="tablist" aria-label="Open pages" className="tabs">
+            {snap.tabs.map((t, i) => (
+              <div key={t.id} className={`tab ${t.id === snap.active ? "on" : ""}`}>
+                <button
+                  ref={(el) => {
+                    tabRefs.current[t.id] = el;
+                  }}
+                  role="tab"
+                  aria-selected={t.id === snap.active}
+                  tabIndex={t.id === snap.active ? 0 : -1}
+                  className="tab-title"
+                  title={t.url}
+                  aria-keyshortcuts="Delete"
+                  onClick={() => act(() => api.browserSelectTab(t.id))}
+                  onKeyDown={(e) => onTabKey(e, i)}
+                >
+                  {t.loading ? <LoaderCircle size={12} className="spin" aria-hidden /> : <Globe size={12} aria-hidden />}
+                  <span>{tabLabel(t)}</span>
+                </button>
+                {/* Mouse shortcut only; from the keyboard, Delete on the tab (or Ctrl/Cmd+W) closes it. */}
+                <button
+                  className="icon tab-close"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  title="Close tab"
+                  onClick={() => act(() => api.browserCloseTab(t.id))}
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </div>
+            ))}
+          </div>
+          <button className="icon" aria-label="New tab" title="New tab (Ctrl/Cmd+T)" onClick={() => act(() => api.browserNewTab())}>
+            <Plus size={16} aria-hidden />
+          </button>
+        </div>
+      )}
+
       <form className="browser-bar" onSubmit={go}>
-        <button type="button" className="icon" aria-label="Back" disabled={!browser.open} onClick={() => api.browserHistory("back")}>
-          <ArrowLeft size={16} />
+        <button type="button" className="icon" aria-label="Back" disabled={!hasPage} onClick={() => act(() => api.browserHistory("back"))}>
+          <ArrowLeft size={16} aria-hidden />
         </button>
-        <button type="button" className="icon" aria-label="Forward" disabled={!browser.open} onClick={() => api.browserHistory("forward")}>
-          <ArrowRight size={16} />
+        <button type="button" className="icon" aria-label="Forward" disabled={!hasPage} onClick={() => act(() => api.browserHistory("forward"))}>
+          <ArrowRight size={16} aria-hidden />
         </button>
-        <button type="button" className="icon" aria-label="Reload" disabled={!browser.open} onClick={() => api.browserReload()}>
-          {browser.loading ? <LoaderCircle size={16} className="spin" /> : <RotateCw size={16} />}
+        <button type="button" className="icon" aria-label="Reload" disabled={!hasPage} onClick={() => act(() => api.browserReload())}>
+          {tab?.loading ? <LoaderCircle size={16} className="spin" aria-hidden /> : <RotateCw size={16} aria-hidden />}
         </button>
         <label className="sr-only" htmlFor="address">Address or search</label>
         <input
           id="address"
+          ref={addressRef}
           type="text"
           spellCheck={false}
           autoComplete="off"
           placeholder="Search or type an address"
           value={address}
           onChange={(e) => setAddress(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
         />
         <button type="submit" className="primary">
-          <Globe size={16} /> {browser.open ? "Go" : "Open browser"}
+          <Globe size={16} aria-hidden /> {hasPage ? "Go" : "Open"}
         </button>
-        {browser.open && (
-          <button type="button" className="icon" aria-label="Close browser" onClick={() => api.browserClose()}>
-            <X size={16} />
-          </button>
+        {hasPage && (
+          <>
+            <div className="zoom" role="group" aria-label="Page zoom">
+              <button type="button" className="icon" aria-label="Zoom out" onClick={() => act(() => api.browserZoom("out"))}>
+                <Minus size={14} aria-hidden />
+              </button>
+              <button type="button" className="zoom-level" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`} onClick={() => act(() => api.browserZoom("reset"))}>
+                {Math.round(zoom * 100)}%
+              </button>
+              <button type="button" className="icon" aria-label="Zoom in" onClick={() => act(() => api.browserZoom("in"))}>
+                <Plus size={14} aria-hidden />
+              </button>
+            </div>
+            <button type="button" className="icon" aria-label="Open in your web browser" title="Open in your web browser" onClick={() => act(() => api.browserOpenExternal())}>
+              <ExternalLink size={16} aria-hidden />
+            </button>
+          </>
         )}
       </form>
 
-      <div className="browser-status">
-        <div className="page-info">
-          {browser.open ? (
-            <>
-              <strong title={browser.title}>{browser.title || pageHost || "Loading…"}</strong>
-              <span className="muted small" title={browser.url}>{browser.url}</span>
-            </>
-          ) : (
-            <span className="muted">The browser is closed.</span>
-          )}
-        </div>
-        <div className="shield" title="Blocked since the app started">
-          <ShieldCheck size={16} className={blocker?.adsEnabled || blocker?.malwareEnabled ? "ok" : "muted"} />
-          <span>{blocker?.blockedAds ?? 0} ads & trackers</span>
-          <span className={blocker?.blockedMalware ? "bad" : ""}>{blocker?.blockedMalware ?? 0} threats</span>
-          {browser.open && pageHost && settings && (
-            <button
-              className="link small"
-              onClick={() => {
-                const list = adsAllowedHere
-                  ? settings.adAllowlist.filter((d) => !(pageHost === d || pageHost.endsWith(`.${d}`)))
-                  : [...settings.adAllowlist, pageHost.replace(/^www\./, "")];
-                void useApp.getState().saveSettings({ ...settings, adAllowlist: list }).then(() => api.browserReload());
-              }}
-            >
-              {adsAllowedHere ? "Block ads on this site" : "Allow ads on this site"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {browser.open && drmPages.includes(browser.url) && (
+      {hasPage && drmPages.includes(pageUrl) && (
         <div className="notice warn">
-          <TriangleAlert size={16} />
+          <TriangleAlert size={16} aria-hidden />
           This page uses DRM. Protected videos can't be downloaded; unprotected ones on the page still can.
         </div>
       )}
 
-      <section className="card">
-        <div className="card-head">
-          <h2>Found media</h2>
-          <div className="row">
-            <Segmented
-              small
-              label="Show media from"
-              value={scope}
-              onChange={setScope}
-              options={[
-                { value: "page", label: "This page" },
-                { value: "all", label: "All pages" },
-              ]}
-            />
-            {browser.open && (
-              <button onClick={getFromPage}>
-                <Download size={16} /> Get video from this page
+      <div className="browser-body">
+        <div className="page-slot" ref={slot}>
+          {!hasPage ? (
+            <div className="start">
+              <Globe size={36} aria-hidden />
+              <h2>Browse to a video</h2>
+              <p className="muted">
+                Type an address or a search above. Play the video, then click <b>Download this video</b> on it or press{" "}
+                <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>. Streams the page loads appear on the right.
+              </p>
+              <button className="primary" onClick={() => void openBrowser()}>
+                <Globe size={16} aria-hidden /> Open the home page
               </button>
-            )}
-            <button className="icon" aria-label="Clear list" onClick={() => { void api.clearDetected(); useApp.setState({ detected: [] }); }}>
-              <Trash2 size={16} />
-            </button>
-          </div>
+            </div>
+          ) : !embedded ? (
+            <div className="start">
+              <Globe size={36} aria-hidden />
+              <h2>{tab?.title || pageHost}</h2>
+              <p className="muted">
+                The page is open in its own window. You can show pages here instead: Settings → Browser → "Show pages".
+              </p>
+            </div>
+          ) : (
+            <div className="start muted" aria-hidden>
+              <LoaderCircle className="spin" size={24} />
+            </div>
+          )}
         </div>
 
-        {list.length === 0 ? (
-          <div className="empty">
-            <MousePointerClick size={28} />
-            <p>{browser.open ? "Nothing found on this page yet." : "Open the browser to start."}</p>
-            <p className="muted small">
-              Streams appear here as the page loads them. Press play: many players only fetch the video when it
-              starts.
-            </p>
+        <aside className="browser-side" aria-label="Found media">
+          <div className="shield small" title="Blocked since the app started">
+            <ShieldCheck size={15} aria-hidden className={blocker?.adsEnabled || blocker?.malwareEnabled ? "ok" : "muted"} />
+            <span>{blocker?.blockedAds ?? 0} ads & trackers</span>
+            <span className={blocker?.blockedMalware ? "bad" : ""}>{blocker?.blockedMalware ?? 0} threats</span>
           </div>
-        ) : (
-          <ul className="media-list">
-            {list.map((d) => (
-              <li key={d.id}>
-                <span className={`badge ${d.kind}`}>{KIND_LABEL[d.kind]}</span>
-                <div className="media-text">
-                  <span className="media-name" title={d.url}>{fileName(d.url)}</span>
-                  <span className="muted small">
-                    {host(d.url)} · {scope === "all" ? `${d.pageTitle || host(d.pageUrl)} · ` : ""}
-                    {timeAgo(d.detectedAt)}
-                  </span>
-                </div>
-                <button onClick={() => getMedia(d)}>
-                  <Download size={15} /> Get
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          {hasPage && pageHost && settings && (
+            <button
+              className="link small"
+              onClick={() => {
+                const allow = adsAllowedHere
+                  ? settings.adAllowlist.filter((d) => !(pageHost === d || pageHost.endsWith(`.${d}`)))
+                  : [...settings.adAllowlist, pageHost.replace(/^www\./, "")];
+                void useApp.getState().saveSettings({ ...settings, adAllowlist: allow }).then(() => api.browserReload());
+              }}
+            >
+              {adsAllowedHere ? `Block ads on ${pageHost}` : `Allow ads on ${pageHost}`}
+            </button>
+          )}
+
+          {hasPage && (
+            <button className="primary" onClick={getFromPage}>
+              <Download size={16} aria-hidden /> Get video from this page
+            </button>
+          )}
+
+          <div className="side-head">
+            <h2>Found media</h2>
+            <button
+              className="icon"
+              aria-label="Clear found media"
+              onClick={() => act(async () => {
+                await api.clearDetected();
+                useApp.setState({ detected: [] });
+              })}
+            >
+              <Trash2 size={15} aria-hidden />
+            </button>
+          </div>
+          <Segmented
+            small
+            label="Show media from"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "page", label: "This page" },
+              { value: "all", label: "All pages" },
+            ]}
+          />
+
+          {list.length === 0 ? (
+            <div className="empty small">
+              <MousePointerClick size={22} aria-hidden />
+              <p>{hasPage ? "Nothing found on this page yet." : "Open a page to start."}</p>
+              <p className="muted small">Press play: many players only fetch the video when it starts.</p>
+            </div>
+          ) : (
+            <ul className="media-list compact">
+              {list.map((d) => (
+                <li key={d.id}>
+                  <div className="media-text">
+                    <span className={`badge ${d.kind}`}>{KIND_LABEL[d.kind]}</span>
+                    <span className="media-name" title={d.url}>{fileName(d.url)}</span>
+                    <span className="muted small">
+                      {host(d.url)} · {scope === "all" ? `${d.pageTitle || host(d.pageUrl)} · ` : ""}
+                      {timeAgo(d.detectedAt)}
+                    </span>
+                  </div>
+                  <button onClick={() => getMedia(d)} aria-label={`Get ${KIND_LABEL[d.kind]} ${fileName(d.url)}`}>
+                    <Download size={15} aria-hidden /> Get
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

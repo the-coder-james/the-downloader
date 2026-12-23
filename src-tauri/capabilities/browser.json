@@ -1,10 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "browser-remote",
-  "description": "Untrusted remote pages in the built-in browser. They may only report media they find and ask for cosmetic-filter CSS. Nothing else.",
-  "windows": ["browser"],
+  "description": "Untrusted remote pages in the built-in browser (tabs 'tab-N' in the main window, or 'browser' in its own window). They may only report media they find and ask for cosmetic-filter CSS. Nothing else.",
+  "webviews": [
+    "browser",
+    "tab-*"
+  ],
   "remote": {
-    "urls": ["https://*", "http://*"]
+    "urls": [
+      "https://*",
+      "http://*"
+    ]
   },
-  "permissions": ["allow-report-media", "allow-page-config"]
+  "permissions": [
+    "allow-report-media",
+    "allow-page-config"
+  ]
 }

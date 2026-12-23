@@ -53,6 +53,9 @@ function ToastItem({ t, onDismiss }: { t: Toast; onDismiss: () => void }) {
 export function Toasts() {
   const toasts = useApp((s) => s.toasts);
   const dismiss = useApp((s) => s.dismiss);
+  // A page in a tab is drawn above all HTML: keep notifications over the
+  // side panel, where they can be seen.
+  const overPage = useApp((s) => s.view === "browser" && s.browser.mode === "embedded" && s.browser.tabs.length > 0);
 
   // Screen readers are told through two live regions that always exist
   // (regions added together with their text are often not announced).
@@ -67,7 +70,7 @@ export function Toasts() {
       <div className="sr-only" role="alert" aria-live="assertive">
         {lastError?.text ?? ""}
       </div>
-      <section className="toasts" aria-label="Notifications">
+      <section className={overPage ? "toasts over-page" : "toasts"} aria-label="Notifications">
         {toasts.map((t) => (
           <ToastItem key={t.id} t={t} onDismiss={() => dismiss(t.id)} />
         ))}

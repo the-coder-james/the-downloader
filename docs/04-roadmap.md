@@ -48,15 +48,22 @@ Status as of 2026-12-23, on branch `phase-1`:
 | Code signing: Apple Developer ID + notarization (workflow ready for the secrets); Windows Authenticode (Azure Trusted Signing or an OV certificate) | ⏳ Waiting for certificates | No Gatekeeper/SmartScreen block on install |
 | Accessibility pass (keyboard-only use, screen reader labels, contrast) | ✅ Automated part done: 10 issues fixed (sidebar names at narrow widths, light-theme contrast, heading order, radio-group keyboard pattern, dialog focus trap and return, toast timing and announcements, zoom, Alt+Shift+D to pick a video). `npm run a11y` (axe + keyboard checks) is clean and runs in CI. ⏳ Still to do: a real screen-reader pass (VoiceOver, NVDA, Orca) and Windows forced-colors | No blocking issue in an audit |
 
-## Phase 2: browser experience (≈ 3 weeks)
+## Phase 2: browser experience (≈ 3 weeks), in progress
 
-- **Embed the browser in the main window** using the multi-webview API (`tauri` `unstable` feature, `Window::add_child`), positioned from a placeholder element and resized with it. Keep the separate window as a fallback on platforms where it misbehaves.
-- **Tabs** (several child webviews sharing the browser profile).
-- Better button placement: follow open shadow roots; position over iframes from the top frame. (The keyboard shortcut, Alt+Shift+D, shipped in phase 1.)
-- Zoom for the browser window from the app panel (not via the page, so remote pages get no zoom permission).
-- SPA awareness: watch `history.pushState` so page grouping and cosmetic CSS follow in-app navigation.
-- Bookmarks and history for the built-in browser; "Open current page in the system browser".
-- Clipboard watcher (opt-in): offer to download a copied video link.
+Status as of 2026-12-24, on branch `phase-2`:
+
+| Work | Status |
+|---|---|
+| **Browser inside the main window**: tabs as child webviews placed over a slot in the Browser view, found-media side panel next to the page; the separate window stays as a setting (default on Linux) (ADR-0008) | ✅ Built. Checked on macOS with a scripted scenario in the real app (`TDL_DEV_SCENARIO=tabs`) |
+| **Tabs**: new (Ctrl/Cmd+T or +), close (×, Delete, Ctrl/Cmd+W), switch (click, arrow keys); pop-ups open as new tabs when pop-ups are allowed; up to 12 | ✅ Built |
+| Address bar focus (Ctrl/Cmd+L), zoom per tab (−, %, +), "Open in your web browser" | ✅ Built |
+| Shadow DOM: the button and Alt+Shift+D find videos inside open shadow roots | ✅ Built, tested in headless Chrome (`npm run test:detector`) |
+| SPA awareness: `history.pushState` updates the tab, groups found media under the new URL, and refreshes cosmetic CSS | ✅ Built, tested |
+| Never ad-block a site open in any tab (not only the active one) | ✅ Built, tested |
+| UI errors go to the log file | ✅ Built |
+| Bookmarks and history for the built-in browser | ⏳ To do |
+| Clipboard watcher (opt-in): offer to download a copied video link | ⏳ To do |
+| Manual check on Windows and Linux (child webviews, placement, HiDPI) | ⏳ To do |
 
 ## Phase 3: deeper detection (≈ 4 weeks)
 

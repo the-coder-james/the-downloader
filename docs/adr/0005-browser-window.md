@@ -1,6 +1,6 @@
 # ADR-0005: The browser is a separate window in the prototype
 
-- Status: accepted for the prototype (2026-12-23); revisit in phase 2
+- Status: superseded by ADR-0008 (2026-12-24). The separate window remains as an option, and the default on Linux.
 
 ## Context
 

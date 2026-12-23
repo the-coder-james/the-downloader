@@ -14,11 +14,13 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:rust": "cd src-tauri && cargo test",
-    "a11y": "node scripts/a11y.mjs"
+    "a11y": "node scripts/a11y.mjs",
+    "test:detector": "node scripts/detector.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-log": "^2.10.2",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

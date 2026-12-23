@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "The app's own UI. Local content only. Files are opened through app commands that only accept job ids, so no opener permission is granted.",
-  "windows": [
+  "description": "The app's own UI (the 'main' webview only, not the browser tabs that share its window). Local content only. Files are opened through app commands that only accept job ids, so no opener permission is granted.",
+  "webviews": [
     "main"
   ],
   "permissions": [
     "core:default",
+    "log:default",
     "core:webview:allow-set-webview-zoom",
     "dialog:allow-open",
     "allow-get-settings",
@@ -26,11 +27,18 @@
     "allow-cancel-download",
     "allow-list-jobs",
     "allow-clear-finished",
+    "allow-browser-state",
     "allow-browser-open",
     "allow-browser-navigate",
+    "allow-browser-new-tab",
+    "allow-browser-select-tab",
+    "allow-browser-close-tab",
     "allow-browser-history",
     "allow-browser-reload",
     "allow-browser-close",
+    "allow-browser-set-layout",
+    "allow-browser-zoom",
+    "allow-browser-open-external",
     "allow-list-detected",
     "allow-clear-detected",
     "allow-blocker-status",

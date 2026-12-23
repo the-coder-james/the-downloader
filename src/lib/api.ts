@@ -21,6 +21,8 @@ export interface Settings {
   homePage: string;
   showOverlay: boolean;
   autoUpdateTools: boolean;
+  /** Tabs inside the main window, or a separate browser window. */
+  browserMode: "embedded" | "window";
 }
 
 export type ToolName = "yt-dlp" | "ffmpeg" | "deno";
@@ -146,10 +148,26 @@ export interface PickedVideo {
   candidates: DetectedMedia[];
 }
 
-export interface BrowserState {
+export interface Tab {
+  id: string;
   url: string;
   title: string;
   loading: boolean;
+  zoom: number;
+}
+
+export interface BrowserSnapshot {
+  mode: "embedded" | "window";
+  tabs: Tab[];
+  active: string | null;
+}
+
+/** The page slot, in CSS pixels of the UI. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface BlockedNavigation {
@@ -201,11 +219,19 @@ export const api = {
   removeTool: (name: ToolName) => invoke<void>("remove_tool", { name }),
   diagnostics: () => invoke<{ text: string }>("diagnostics"),
   openLogs: () => invoke<void>("open_logs"),
+  browserState: () => invoke<BrowserSnapshot>("browser_state"),
   browserOpen: (url?: string) => invoke<string>("browser_open", { url: url ?? null }),
   browserNavigate: (url: string) => invoke<string>("browser_navigate", { url }),
+  browserNewTab: (url?: string) => invoke<string>("browser_new_tab", { url: url ?? null }),
+  browserSelectTab: (id: string) => invoke<void>("browser_select_tab", { id }),
+  browserCloseTab: (id: string) => invoke<void>("browser_close_tab", { id }),
   browserHistory: (direction: "back" | "forward") => invoke<void>("browser_history", { direction }),
   browserReload: () => invoke<void>("browser_reload"),
   browserClose: () => invoke<void>("browser_close"),
+  browserSetLayout: (bounds: Bounds | null, viewportWidth: number | null, visible: boolean) =>
+    invoke<void>("browser_set_layout", { bounds, viewportWidth, visible }),
+  browserZoom: (step: "in" | "out" | "reset") => invoke<number>("browser_zoom", { step }),
+  browserOpenExternal: () => invoke<void>("browser_open_external"),
   listDetected: () => invoke<DetectedMedia[]>("list_detected"),
   clearDetected: () => invoke<void>("clear_detected"),
   blockerStatus: () => invoke<BlockerStatus>("blocker_status"),

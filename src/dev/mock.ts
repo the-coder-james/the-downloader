@@ -21,6 +21,7 @@ const settings: Settings = {
   homePage: "https://duckduckgo.com/",
   showOverlay: true,
   autoUpdateTools: true,
+  browserMode: "embedded",
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -65,6 +66,15 @@ const tools: ToolInfo[] = [
   { name: "deno", path: null, version: null, required: false, purpose: "JavaScript runtime yt-dlp needs for YouTube", source: null, canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
 ];
 
+const browserSnap = {
+  mode: "embedded" as const,
+  tabs: new URLSearchParams(location.search).has("empty") ? [] : [
+    { id: "tab-1", url: page, title: "Sunset timelapse over the bay", loading: false, zoom: 1 },
+    { id: "tab-2", url: "https://example.org/news/today", title: "Today's news", loading: true, zoom: 1.25 },
+  ],
+  active: new URLSearchParams(location.search).has("empty") ? null : "tab-1",
+};
+
 export function installMock() {
   // Let the real event API register listeners without a backend.
   (window as unknown as { __TAURI_EVENT_PLUGIN_INTERNALS__: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
@@ -87,7 +97,8 @@ export function installMock() {
       case "list_detected": return detected;
       case "blocker_status": return blocker;
       case "probe": await new Promise((r) => setTimeout(r, 600)); return probe;
-      case "browser_open": case "browser_navigate": return page;
+      case "browser_state": return browserSnap;
+      case "browser_open": case "browser_navigate": case "browser_new_tab": return page;
       case "plugin:event|listen": return Math.floor(Math.random() * 1e6);
       default: return null;
     }
@@ -101,9 +112,6 @@ export async function applyPreviewParams() {
   const view = q.get("view");
   if (view === "browser" || view === "queue" || view === "settings" || view === "download") {
     useApp.setState({ view });
-  }
-  if (view === "browser") {
-    useApp.setState({ browser: { url: page, title: "Sunset timelapse over the bay", loading: false, open: true } });
   }
   if (q.get("probe")) void useApp.getState().runProbe(page);
   if (q.get("pick")) {

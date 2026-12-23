@@ -34,6 +34,8 @@ pub struct Settings {
     pub show_overlay: bool,
     /// Check the app's own yt-dlp weekly and update it when a new release is out.
     pub auto_update_tools: bool,
+    /// "embedded" (tabs inside the main window) or "window" (a separate window).
+    pub browser_mode: String,
 }
 
 impl Default for Settings {
@@ -54,6 +56,8 @@ impl Default for Settings {
             home_page: "https://duckduckgo.com/".into(),
             show_overlay: true,
             auto_update_tools: true,
+            // Child webviews are least tested on Linux: start with a window there.
+            browser_mode: if cfg!(target_os = "linux") { "window".into() } else { "embedded".into() },
         }
     }
 }
@@ -73,6 +77,9 @@ impl Settings {
         }
         if !COOKIE_SOURCES.contains(&self.cookie_source.as_str()) {
             self.cookie_source = d.cookie_source;
+        }
+        if !matches!(self.browser_mode.as_str(), "embedded" | "window") {
+            self.browser_mode = d.browser_mode;
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
         self.ad_allowlist = self

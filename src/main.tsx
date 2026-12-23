@@ -2,12 +2,32 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
+import { installErrorLogging } from "./lib/log";
+
+installErrorLogging();
 
 // In a plain browser (npm run dev without Tauri), use sample data.
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   const { installMock, applyPreviewParams } = await import("./dev/mock");
   installMock();
   await applyPreviewParams();
+}
+
+// Debug builds of the app: TDL_DEV_OPEN=<url> opens the Browser view on that
+// page at start-up (see lib.rs). Used to test the embedded browser.
+if (import.meta.env.DEV && "__TAURI_INTERNALS__" in window) {
+  const q = new URLSearchParams(location.search);
+  const open = q.get("open");
+  if (q.get("view") === "browser") {
+    const { useApp } = await import("./store");
+    useApp.setState({ view: "browser" });
+    if (open && q.get("scenario") === "tabs") {
+      const { runTabScenario } = await import("./dev/scenario");
+      setTimeout(() => void runTabScenario(open), 1500);
+    } else if (open) {
+      setTimeout(() => void useApp.getState().openBrowser(open), 1500);
+    }
+  }
 }
 
 createRoot(document.getElementById("root")!).render(

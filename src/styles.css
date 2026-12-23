@@ -287,3 +287,51 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .settings .setting > div > .row { flex-wrap: wrap; }
 .settings .code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-input); }
+
+/* ---------- phase 2: embedded browser ---------- */
+.content.flush { overflow: hidden; }
+.browser-view { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; min-height: 0; }
+.browser-view > .card.setup { flex: none; }
+.browser-view .browser-bar { flex: none; }
+.browser-view .notice { flex: none; }
+
+.tabbar { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.tab { display: flex; align-items: center; flex: 0 1 200px; min-width: 110px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); }
+.tab.on { background: var(--bg-card); border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.tab-title { flex: 1; min-width: 0; border: none; background: transparent; padding: 6px 4px 6px 9px; justify-content: flex-start; color: var(--text-muted); }
+.tab.on .tab-title { color: var(--text); }
+.tab-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.tab-title svg { flex: none; }
+.tab-close { padding: 4px; margin-right: 3px; }
+
+.zoom { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-sm); margin-left: 2px; }
+.zoom .icon { padding: 5px; }
+.zoom-level { border: none; background: transparent; padding: 4px 2px; min-width: 44px; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.browser-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 320px; gap: 10px; }
+.page-slot { position: relative; min-width: 0; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); overflow: hidden; display: grid; place-items: center; }
+.start { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; max-width: 440px; padding: 24px; }
+.start > svg { color: var(--accent); }
+
+.browser-side { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); align-items: stretch; }
+.browser-side .shield { justify-content: flex-start; }
+.browser-side > .link { align-self: flex-start; text-align: left; white-space: normal; }
+.browser-side > .primary { justify-content: center; }
+.side-head { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.side-head h2 { font-size: 14px; }
+.browser-side .segmented { align-self: flex-start; }
+.browser-side .empty { padding: 18px 6px; }
+.media-list.compact li { align-items: flex-start; gap: 8px; }
+.media-list.compact .media-text { gap: 3px; }
+.media-list.compact .badge { width: auto; align-self: flex-start; }
+.media-list.compact li > button { padding: 5px 9px; }
+
+/* Notifications stay over the side panel while a page is shown. */
+.toasts.over-page { right: 26px; bottom: 24px; max-width: 296px; }
+.toasts.over-page .toast { font-size: 12.5px; }
+
+@media (max-width: 1000px) {
+  .browser-body { grid-template-columns: 1fr 280px; }
+  .toasts.over-page { max-width: 256px; }
+}

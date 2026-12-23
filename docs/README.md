@@ -8,7 +8,7 @@
 | [04-roadmap.md](04-roadmap.md) | Phases 0–6 with deliverables and exit criteria, risks, open questions |
 | [05-protection.md](05-protection.md) | Ad, tracker, malware, pop-up and download protection: design, lists, limits, tests |
 | [06-development.md](06-development.md) | Setup per OS, commands, UI preview mode, adding a command, tests, CI, releases and signing, manual test checklist |
-| [adr/](adr/) | Architecture decision records 0001–0007 |
+| [adr/](adr/) | Architecture decision records 0001–0008 |
 
 ## Screens (prototype, sample data)
 

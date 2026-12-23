@@ -26,13 +26,8 @@ pub struct AppState {
     /// Random per launch. Frames use it to tag the messages they relay to the
     /// top frame, so the relay ignores other postMessage traffic.
     pub script_token: String,
-    pub page: RwLock<PageInfo>,
-}
-
-#[derive(Default, Clone)]
-pub struct PageInfo {
-    pub url: String,
-    pub title: String,
+    /// Open tabs (or the browser window) and where the active tab is drawn.
+    pub browser: Mutex<crate::browser::Browser>,
 }
 
 impl AppState {

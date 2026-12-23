@@ -1,14 +1,28 @@
-//! The built-in browser: a separate window that loads remote pages through
-//! the filtering proxy, with the media detector injected into every frame.
+//! The built-in browser.
+//!
+//! Two modes (Settings → Browser):
+//! * **embedded** (default on macOS and Windows): each tab is a child webview
+//!   of the main window, placed over a slot in the Browser view. The UI
+//!   reports the slot's position; native webviews always draw above the HTML,
+//!   so the UI also hides the active tab whenever something must be on top
+//!   (another view, the pick dialog).
+//! * **window** (default on Linux): one tab in a separate window.
+//!
+//! Every tab loads through the filtering proxy, shares one browser profile
+//! and gets the media detector in every frame.
 
-use serde::Serialize;
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl, Wry};
 
 use crate::detect::{self, PickedVideo};
 use crate::state::AppState;
 
-pub const LABEL: &str = "browser";
+/// Webview label in window mode, and the label of that window.
+pub const WINDOW_TAB: &str = "browser";
+pub const WINDOW_LABEL: &str = "browser-window";
+pub const TAB_PREFIX: &str = "tab-";
+pub const MAX_TABS: usize = 12;
 
 /// Fixed id for the browser's own cookie/storage profile on macOS.
 #[cfg(target_os = "macos")]
@@ -16,12 +30,58 @@ const PROFILE_ID: [u8; 16] = *b"tdl-browser-v1\0\0";
 
 const DETECTOR_JS: &str = include_str!("detector.js");
 
-#[derive(Serialize, Clone)]
+pub fn is_browser_label(label: &str) -> bool {
+    label == WINDOW_TAB || label.starts_with(TAB_PREFIX)
+}
+
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct BrowserState {
+pub struct Tab {
+    pub id: String,
     pub url: String,
     pub title: String,
     pub loading: bool,
+    pub zoom: f64,
+}
+
+/// The slot the active tab is drawn in, in logical pixels of the main window.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Default)]
+pub struct Browser {
+    pub tabs: Vec<Tab>,
+    pub active: Option<String>,
+    next_id: u32,
+    bounds: Option<Bounds>,
+    /// Whether the UI currently has room for the active tab (embedded mode).
+    visible: bool,
+}
+
+impl Browser {
+    pub fn tab(&self, id: &str) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+    fn tab_mut(&mut self, id: &str) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+    pub fn active_tab(&self) -> Option<&Tab> {
+        self.active.as_deref().and_then(|id| self.tab(id))
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserSnapshot {
+    /// "embedded" or "window"
+    pub mode: String,
+    pub tabs: Vec<Tab>,
+    pub active: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -60,53 +120,73 @@ fn is_app_origin(url: &Url) -> bool {
     matches!(url.host_str(), Some("tauri.localhost" | "ipc.localhost" | "asset.localhost"))
 }
 
+fn mode(app: &AppHandle) -> String {
+    app.state::<AppState>().settings().browser_mode
+}
+
+pub fn snapshot(app: &AppHandle) -> BrowserSnapshot {
+    let state = app.state::<AppState>();
+    let b = state.browser.lock().unwrap();
+    BrowserSnapshot { mode: mode(app), tabs: b.tabs.clone(), active: b.active.clone() }
+}
+
+/// Tells the UI and the blocker what is open.
+pub fn changed(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (active, all) = {
+        let b = state.browser.lock().unwrap();
+        (
+            b.active_tab().map(|t| t.url.clone()).unwrap_or_default(),
+            b.tabs.iter().map(|t| t.url.clone()).collect::<Vec<_>>(),
+        )
+    };
+    state.blocker.set_pages(&active, &all);
+    let _ = app.emit_to("main", "browser-state", snapshot(app));
+}
+
+/// The page shown in a browser webview: (url, title).
+pub fn page_of(app: &AppHandle, label: &str) -> (String, String) {
+    let state = app.state::<AppState>();
+    let b = state.browser.lock().unwrap();
+    b.tab(label).map(|t| (t.url.clone(), t.title.clone())).unwrap_or_default()
+}
+
+/// Any open browser webview (they all share one profile), for cookies.
+pub fn any_webview(app: &AppHandle) -> Option<Webview> {
+    let state = app.state::<AppState>();
+    let ids: Vec<String> = state.browser.lock().unwrap().tabs.iter().map(|t| t.id.clone()).collect();
+    ids.iter().find_map(|id| app.get_webview(id))
+}
+
+fn notify_blocked(app: &AppHandle, url: &Url, reason: &str) {
+    let _ = app.emit_to("main", "navigation-blocked", BlockedNavigation { url: url.to_string(), reason: reason.into() });
+}
+
 fn navigation_allowed(app: &AppHandle, url: &Url) -> bool {
     match url.scheme() {
         "http" | "https" => {}
         "about" | "blob" | "data" => return true,
         _ => {
-            let _ = app.emit_to(
-                "main",
-                "navigation-blocked",
-                BlockedNavigation { url: url.to_string(), reason: "scheme".into() },
-            );
+            notify_blocked(app, url, "scheme");
             return false;
         }
     }
     if is_app_origin(url) {
         return false;
     }
-    let state = app.state::<AppState>();
-    if state.blocker.is_malicious(url.as_str()) {
-        let _ = app.emit_to(
-            "main",
-            "navigation-blocked",
-            BlockedNavigation { url: url.to_string(), reason: "malware".into() },
-        );
+    if app.state::<AppState>().blocker.is_malicious(url.as_str()) {
+        notify_blocked(app, url, "malware");
         return false;
     }
     true
 }
 
-fn emit_state(app: &AppHandle, loading: bool) {
-    let page = app.state::<AppState>().page.read().unwrap().clone();
-    let _ = app.emit_to("main", "browser-state", BrowserState { url: page.url, title: page.title, loading });
-}
-
 fn script(app: &AppHandle) -> String {
-    let state = app.state::<AppState>();
-    DETECTOR_JS.replace("__TDL_TOKEN__", &state.script_token)
+    DETECTOR_JS.replace("__TDL_TOKEN__", &app.state::<AppState>().script_token)
 }
 
-pub fn open(app: &AppHandle, url: Url) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        window.navigate(url).map_err(|e| e.to_string())?;
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
-    }
-
+/// A browser webview with the proxy, profile, detector and policies.
+fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuilder<Wry>, String> {
     let state = app.state::<AppState>();
     let proxy = Url::parse(&format!("http://127.0.0.1:{}", state.proxy_port)).map_err(|e| e.to_string())?;
     let profile_dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("browser-profile");
@@ -116,11 +196,9 @@ pub fn open(app: &AppHandle, url: Url) -> Result<(), String> {
     let download_app = app.clone();
     let load_app = app.clone();
     let title_app = app.clone();
+    let popup_label = label.to_string();
 
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .title("Browser — The Downloader")
-        .inner_size(1280.0, 840.0)
-        .min_inner_size(640.0, 480.0)
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
         // A separate profile keeps site cookies away from the app UI. On
         // Windows it is required, because the proxy is a WebView2 launch
         // argument and different arguments need different data folders.
@@ -130,30 +208,31 @@ pub fn open(app: &AppHandle, url: Url) -> Result<(), String> {
         .on_navigation(move |url| navigation_allowed(&nav_app, url))
         .on_new_window(move |url, _features| {
             let state = popup_app.state::<AppState>();
-            let block_popups = state.settings().block_popups;
-            if block_popups || state.blocker.is_malicious(url.as_str()) {
-                let _ = popup_app.emit_to(
-                    "main",
-                    "navigation-blocked",
-                    BlockedNavigation { url: url.to_string(), reason: "popup".into() },
-                );
-            } else if let Some(w) = popup_app.get_webview_window(LABEL) {
-                // Single-tab browser: open the link in the same window.
+            if state.settings().block_popups || state.blocker.is_malicious(url.as_str()) {
+                notify_blocked(&popup_app, &url, "popup");
+            } else {
+                // Embedded: open in a new tab. Window mode: in the same tab.
+                // Never on this (main) thread: creating a webview waits on it.
+                let app = popup_app.clone();
+                let opener = popup_label.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = w.navigate(url);
+                    if mode(&app) == "embedded" {
+                        let _ = new_tab(&app, Some(url)).await;
+                    } else if let Some(w) = app.get_webview(&opener) {
+                        let _ = w.navigate(url);
+                    }
                 });
             }
             NewWindowResponse::Deny
         })
-        .on_download(move |_webview, event| {
+        .on_download(move |webview, event| {
             if let DownloadEvent::Requested { url, .. } = event {
-                let state = download_app.state::<AppState>();
-                let page = state.page.read().unwrap().clone();
+                let (page_url, page_title) = page_of(&download_app, webview.label());
                 if detect::classify(&url, None).is_some() {
                     // A media file: hand it to the downloader instead.
                     let picked = PickedVideo {
-                        page_url: page.url,
-                        page_title: page.title,
+                        page_url,
+                        page_title,
                         frame_url: String::new(),
                         direct_url: Some(url.to_string()),
                         is_blob: false,
@@ -163,65 +242,304 @@ pub fn open(app: &AppHandle, url: Url) -> Result<(), String> {
                         candidates: vec![],
                     };
                     let _ = download_app.emit_to("main", "media-picked", picked);
-                    if let Some(main) = download_app.get_webview_window("main") {
-                        let _ = main.set_focus();
-                    }
+                    focus_main(&download_app);
                 } else {
                     // Anything else (installers, archives...) is refused.
-                    let _ = download_app.emit_to(
-                        "main",
-                        "navigation-blocked",
-                        BlockedNavigation { url: url.to_string(), reason: "download".into() },
-                    );
+                    notify_blocked(&download_app, &url, "download");
                 }
                 return false;
             }
             true
         })
-        .on_page_load(move |_window, payload| {
+        .on_page_load(move |webview, payload| {
             let state = load_app.state::<AppState>();
-            match payload.event() {
-                PageLoadEvent::Started => {
+            {
+                let mut b = state.browser.lock().unwrap();
+                if let Some(tab) = b.tab_mut(webview.label()) {
                     let url = payload.url().to_string();
-                    state.blocker.set_page(&url);
-                    let mut page = state.page.write().unwrap();
-                    if page.url != url {
-                        page.title.clear();
+                    if tab.url != url {
+                        tab.title.clear();
                     }
-                    page.url = url;
-                    drop(page);
-                    emit_state(&load_app, true);
-                }
-                PageLoadEvent::Finished => {
-                    state.page.write().unwrap().url = payload.url().to_string();
-                    emit_state(&load_app, false);
+                    tab.url = url;
+                    tab.loading = matches!(payload.event(), PageLoadEvent::Started);
                 }
             }
+            changed(&load_app);
         })
-        .on_document_title_changed(move |window, title| {
+        .on_document_title_changed(move |webview, title| {
+            let title: String = title.chars().take(300).collect();
             let state = title_app.state::<AppState>();
-            state.page.write().unwrap().title = title.chars().take(300).collect();
-            let _ = window.set_title(&format!("{title} — The Downloader"));
-            emit_state(&title_app, false);
+            if let Some(tab) = state.browser.lock().unwrap().tab_mut(webview.label()) {
+                tab.title = title.clone();
+            }
+            if webview.label() == WINDOW_TAB {
+                if let Some(w) = title_app.get_window(WINDOW_LABEL) {
+                    let _ = w.set_title(&format!("{title} — The Downloader"));
+                }
+            }
+            changed(&title_app);
         });
 
     #[cfg(target_os = "macos")]
     let builder = builder.profile_identifier(PROFILE_ID);
 
-    let window = builder.build().map_err(|e| e.to_string())?;
+    Ok(builder)
+}
+
+pub fn focus_main(app: &AppHandle) {
+    if let Some(main) = app.get_window("main") {
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+}
+
+fn home(app: &AppHandle) -> Url {
+    normalize_input(&app.state::<AppState>().settings().home_page)
+        .unwrap_or_else(|_| Url::parse("https://duckduckgo.com/").unwrap())
+}
+
+/// Shows the active tab in the slot (or hides it) and hides all others.
+fn arrange(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (ids, active, bounds, visible) = {
+        let b = state.browser.lock().unwrap();
+        (b.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>(), b.active.clone(), b.bounds, b.visible)
+    };
+    for id in ids.iter().filter(|id| id.starts_with(TAB_PREFIX)) {
+        let Some(w) = app.get_webview(id) else { continue };
+        if Some(id) == active.as_ref() && visible {
+            if let Some(r) = bounds {
+                let _ = w.set_position(LogicalPosition::new(r.x, r.y));
+                let _ = w.set_size(LogicalSize::new(r.width.max(1.0), r.height.max(1.0)));
+            }
+            let _ = w.show();
+            if cfg!(debug_assertions) {
+                if let (Ok(b), Some(main)) = (w.bounds(), app.get_window("main")) {
+                    let f = main.scale_factor().unwrap_or(1.0);
+                    let p = b.position.to_logical::<f64>(f);
+                    let s = b.size.to_logical::<f64>(f);
+                    log::info!("{id} shown at {:.0},{:.0} {:.0}x{:.0} (logical)", p.x, p.y, s.width, s.height);
+                }
+            }
+        } else {
+            let _ = w.hide();
+        }
+    }
+}
+
+/// Opens a new tab (embedded mode) and makes it active. Returns its id.
+pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String> {
+    if mode(app) != "embedded" {
+        open_window(app, url.unwrap_or_else(|| home(app)))?;
+        return Ok(WINDOW_TAB.into());
+    }
+    let url = url.unwrap_or_else(|| home(app));
+    let state = app.state::<AppState>();
+    let (id, bounds) = {
+        let mut b = state.browser.lock().unwrap();
+        if b.tabs.len() >= MAX_TABS {
+            return Err(format!("You can have up to {MAX_TABS} tabs open. Close one first."));
+        }
+        b.next_id += 1;
+        let id = format!("{TAB_PREFIX}{}", b.next_id);
+        b.tabs.push(Tab { id: id.clone(), url: url.to_string(), title: String::new(), loading: true, zoom: 1.0 });
+        b.active = Some(id.clone());
+        (id, b.bounds)
+    };
+    let builder = webview_builder(app, &id, url)?;
+    let window = app.get_window("main").ok_or("The main window is missing")?;
+    let r = bounds.unwrap_or(Bounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
+    // add_child waits for the main thread: keep it off the async workers.
+    let created = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .add_child(builder, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.width.max(1.0), r.height.max(1.0)))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(e) = created {
+        let mut b = state.browser.lock().unwrap();
+        b.tabs.retain(|t| t.id != id);
+        b.active = b.tabs.last().map(|t| t.id.clone());
+        drop(b);
+        changed(app);
+        return Err(format!("Could not open a tab: {e}"));
+    }
+    arrange(app);
+    changed(app);
+    Ok(id)
+}
+
+/// Window mode: the single browser window, created or reused.
+fn open_window(app: &AppHandle, url: Url) -> Result<(), String> {
+    if let Some(w) = app.get_webview(WINDOW_TAB) {
+        w.navigate(url).map_err(|e| e.to_string())?;
+        if let Some(win) = app.get_window(WINDOW_LABEL) {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    {
+        let mut b = state.browser.lock().unwrap();
+        b.tabs = vec![Tab { id: WINDOW_TAB.into(), url: url.to_string(), title: String::new(), loading: true, zoom: 1.0 }];
+        b.active = Some(WINDOW_TAB.into());
+    }
+    let window = tauri::window::WindowBuilder::new(app, WINDOW_LABEL)
+        .title("Browser — The Downloader")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(640.0, 480.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let size = window
+        .inner_size()
+        .ok()
+        .zip(window.scale_factor().ok())
+        .map(|(s, f)| s.to_logical::<f64>(f))
+        .unwrap_or(LogicalSize::new(1280.0, 840.0));
+    window
+        .add_child(webview_builder(app, WINDOW_TAB, url)?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
+        .map_err(|e| e.to_string())?;
     let closed_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
             let state = closed_app.state::<AppState>();
-            *state.page.write().unwrap() = Default::default();
-            let _ = closed_app.emit_to("main", "browser-closed", ());
+            let mut b = state.browser.lock().unwrap();
+            b.tabs.clear();
+            b.active = None;
+            drop(b);
+            changed(&closed_app);
         }
     });
+    changed(app);
     Ok(())
 }
 
-pub fn window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
-    app.get_webview_window(LABEL).ok_or_else(|| "The browser is not open".to_string())
+/// Opens a page: in the active tab, or a new tab / the window if none.
+pub async fn open(app: &AppHandle, url: Option<Url>) -> Result<String, String> {
+    let url = url.unwrap_or_else(|| home(app));
+    if mode(app) == "window" {
+        open_window(app, url.clone())?;
+        return Ok(url.to_string());
+    }
+    let active = app.state::<AppState>().browser.lock().unwrap().active.clone();
+    match active.and_then(|id| app.get_webview(&id)) {
+        Some(w) => w.navigate(url.clone()).map_err(|e| e.to_string())?,
+        None => {
+            new_tab(app, Some(url.clone())).await?;
+        }
+    }
+    Ok(url.to_string())
+}
+
+pub fn active_webview(app: &AppHandle) -> Result<Webview, String> {
+    let active = app.state::<AppState>().browser.lock().unwrap().active.clone();
+    active.and_then(|id| app.get_webview(&id)).ok_or_else(|| "No page is open".to_string())
+}
+
+pub fn select_tab(app: &AppHandle, id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut b = state.browser.lock().unwrap();
+        if b.tab(id).is_none() {
+            return Err("No such tab".into());
+        }
+        b.active = Some(id.to_string());
+    }
+    arrange(app);
+    changed(app);
+    Ok(())
+}
+
+pub fn close_tab(app: &AppHandle, id: &str) -> Result<(), String> {
+    if id == WINDOW_TAB {
+        if let Some(w) = app.get_window(WINDOW_LABEL) {
+            let _ = w.close();
+        }
+        return Ok(());
+    }
+    if let Some(w) = app.get_webview(id) {
+        let _ = w.close();
+    }
+    let state = app.state::<AppState>();
+    {
+        let mut b = state.browser.lock().unwrap();
+        let index = b.tabs.iter().position(|t| t.id == id);
+        b.tabs.retain(|t| t.id != id);
+        if b.active.as_deref() == Some(id) {
+            // Like browsers: activate the tab that took its place.
+            let next = index.map(|i| i.min(b.tabs.len().saturating_sub(1)));
+            b.active = next.and_then(|i| b.tabs.get(i)).map(|t| t.id.clone());
+        }
+    }
+    arrange(app);
+    changed(app);
+    Ok(())
+}
+
+pub fn close_all(app: &AppHandle) {
+    let ids: Vec<String> = app.state::<AppState>().browser.lock().unwrap().tabs.iter().map(|t| t.id.clone()).collect();
+    for id in ids {
+        let _ = close_tab(app, &id);
+    }
+}
+
+/// Where the UI's slot is, and whether the tab may be shown.
+pub fn set_layout(app: &AppHandle, bounds: Option<Bounds>, visible: bool) {
+    if cfg!(debug_assertions) {
+        log::info!("layout: visible={visible} bounds={bounds:?}");
+    }
+    let state = app.state::<AppState>();
+    {
+        let mut b = state.browser.lock().unwrap();
+        if bounds.is_some() {
+            b.bounds = bounds;
+        }
+        b.visible = visible;
+    }
+    arrange(app);
+}
+
+/// "in", "out" or "reset". Returns the new zoom factor.
+pub fn zoom(app: &AppHandle, step: &str) -> Result<f64, String> {
+    const LEVELS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+    let w = active_webview(app)?;
+    let state = app.state::<AppState>();
+    let mut b = state.browser.lock().unwrap();
+    let tab = b.tab_mut(w.label()).ok_or("No such tab")?;
+    let current = tab.zoom;
+    tab.zoom = match step {
+        "in" => LEVELS.iter().copied().find(|l| *l > current + 0.001).unwrap_or(3.0),
+        "out" => LEVELS.iter().rev().copied().find(|l| *l < current - 0.001).unwrap_or(0.5),
+        _ => 1.0,
+    };
+    let z = tab.zoom;
+    drop(b);
+    w.set_zoom(z).map_err(|e| e.to_string())?;
+    changed(app);
+    Ok(z)
+}
+
+/// A same-origin URL change without a page load (history.pushState).
+pub fn spa_navigated(app: &AppHandle, label: &str, url: &str, title: Option<&str>) {
+    let Some(new) = detect::clean_url(url) else { return };
+    let state = app.state::<AppState>();
+    {
+        let mut b = state.browser.lock().unwrap();
+        let Some(tab) = b.tab_mut(label) else { return };
+        let same_origin = Url::parse(&tab.url).map(|old| old.origin() == new.origin()).unwrap_or(false);
+        if !same_origin || tab.url == new.as_str() {
+            return;
+        }
+        tab.url = new.to_string();
+        if let Some(t) = title {
+            tab.title = t.chars().take(300).collect();
+        }
+    }
+    changed(app);
 }
 
 #[cfg(test)]
@@ -242,5 +560,13 @@ mod tests {
     fn spots_app_origins() {
         assert!(is_app_origin(&Url::parse("http://tauri.localhost/index.html").unwrap()));
         assert!(!is_app_origin(&Url::parse("https://example.com/").unwrap()));
+    }
+
+    #[test]
+    fn knows_browser_labels() {
+        assert!(is_browser_label("browser"));
+        assert!(is_browser_label("tab-3"));
+        assert!(!is_browser_label("main"));
+        assert!(!is_browser_label("browser-window"));
     }
 }

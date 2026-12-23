@@ -22,6 +22,7 @@ npm run typecheck       # TypeScript
 npm run build           # type-check + production UI build into dist/
 npm run test:rust       # cargo test
 npm run a11y            # accessibility: axe-core on every screen + keyboard checks (needs Chrome/Edge; CHROME_PATH to override)
+npm run test:detector   # the injected media detector, in headless Chrome against a local test site
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test -- --ignored real_tool_downloads --nocapture   # real tool downloads (network)
 npm run tauri build     # installers for this OS, in src-tauri/target/release/bundle/
@@ -37,8 +38,18 @@ npm run tauri build     # installers for this OS, in src-tauri/target/release/bu
 - `?view=queue`: downloads in several states
 - `?view=settings`
 - `?setup=1`: first run, with yt-dlp and ffmpeg missing
+- `?view=browser&empty=1`: Browser view with no tab open
 
 The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent, so it never ships.
+
+### Testing the real app without clicking (debug builds only)
+
+```sh
+TDL_DEV_OPEN="https://hlsjs.video-dev.org/demo/" npm run tauri dev                         # start on the Browser view with this page
+TDL_DEV_OPEN="https://hlsjs.video-dev.org/demo/" TDL_DEV_SCENARIO=tabs npm run tauri dev   # scripted tab test (src/dev/scenario.ts)
+```
+
+The app log then shows each scenario step, each layout change and where each tab was placed ("tab-1 shown at 224,110 612x606"). Expected: the tab hides when the dialog opens or another view is shown, and comes back afterwards. These hooks are ignored in release builds.
 
 ### Debugging
 
@@ -81,6 +92,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 
 | Area | Tests |
 |---|---|
+| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation |
 | UI accessibility (`scripts/a11y.mjs`) | axe-core on 7 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`) |
@@ -94,7 +106,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 
 ## CI and releases
 
-- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm run a11y` on Ubuntu.
+- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm run a11y` and `npm run test:detector` on Ubuntu.
 - `.github/workflows/release.yml`: on a `v*` tag, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), and attaches them to a **draft** GitHub release.
 
 To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then `git tag v0.2.0 && git push --tags`, check the draft and publish it.
@@ -124,7 +136,10 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] Change "Downloads at the same time" from 1 to 3 with jobs queued → waiting jobs start at once.
 
 **Browser**
-- [ ] "Open browser" → home page loads in its own window; back/forward/reload work from the panel.
+- [ ] Browser → "Open the home page" → the page appears inside the window, beside "Found media"; back/forward/reload work.
+- [ ] Ctrl/Cmd+T opens a tab; clicking tabs and arrow keys switch; Delete or Ctrl/Cmd+W closes one; resizing the window keeps the page in its slot (also on a HiDPI screen and with the UI zoomed).
+- [ ] Opening the pick dialog, or switching to another view, hides the page; returning shows it.
+- [ ] Settings → Browser → "In a separate window" closes the tabs; pages then open in their own window.
 - [ ] On a page with an hls.js player (for example https://hlsjs.video-dev.org/demo/), play → "Found media" lists the `.m3u8` with an "HLS stream" badge.
 - [ ] Hover the video → "Download this video" appears → click → the main window comes forward with the dialog → a source shows formats → Download works.
 - [ ] A video inside a cross-origin iframe (an embedded player) → the button appears inside the iframe and the dialog lists the stream.

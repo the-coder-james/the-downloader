@@ -106,6 +106,16 @@ export function SettingsView() {
       <section className="card settings">
         <h2>Browser</h2>
         <div className="setting">
+          <label htmlFor="bmode">Show pages</label>
+          <div>
+            <select id="bmode" value={draft.browserMode} onChange={(e) => set("browserMode", e.target.value as Settings["browserMode"])}>
+              <option value="embedded">In tabs inside this window</option>
+              <option value="window">In a separate window</option>
+            </select>
+            <p className="muted small">Changing this closes the pages that are open.</p>
+          </div>
+        </div>
+        <div className="setting">
           <label htmlFor="home">Home page</label>
           <input id="home" type="url" value={draft.homePage} onChange={(e) => set("homePage", e.target.value)} />
         </div>

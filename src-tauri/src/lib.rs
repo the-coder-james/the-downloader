@@ -72,8 +72,34 @@ pub fn run() {
                 blocker: blocker.clone(),
                 proxy_port,
                 script_token: uuid::Uuid::new_v4().simple().to_string(),
-                page: RwLock::new(Default::default()),
+                browser: Mutex::new(Default::default()),
             });
+
+            // The main window is a plain window holding the UI webview, so the
+            // browser tabs can be added to it as child webviews.
+            let window = tauri::window::WindowBuilder::new(app, "main")
+                .title("The Downloader")
+                .inner_size(1180.0, 760.0)
+                .min_inner_size(900.0, 600.0)
+                .build()?;
+            let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+            // Debug builds only: TDL_DEV_OPEN=<url> starts on the Browser view with that page.
+            // TDL_DEV_SCENARIO=tabs runs a scripted tab test (src/dev/scenario.ts).
+            let start = match std::env::var("TDL_DEV_OPEN").ok().filter(|_| cfg!(debug_assertions)) {
+                Some(url) => format!(
+                    "index.html?view=browser&open={}&scenario={}",
+                    url::form_urlencoded::byte_serialize(url.as_bytes()).collect::<String>(),
+                    std::env::var("TDL_DEV_SCENARIO").unwrap_or_default()
+                ),
+                None => "index.html".into(),
+            };
+            window.add_child(
+                tauri::webview::WebviewBuilder::new("main", tauri::WebviewUrl::App(start.into()))
+                    .auto_resize()
+                    .zoom_hotkeys_enabled(true),
+                tauri::LogicalPosition::new(0.0, 0.0),
+                size,
+            )?;
 
             // Build the filter engines from disk, then refresh stale lists.
             let b = blocker.clone();
@@ -135,11 +161,18 @@ pub fn run() {
             commands::remove_tool,
             commands::diagnostics,
             commands::open_logs,
+            commands::browser_state,
             commands::browser_open,
             commands::browser_navigate,
+            commands::browser_new_tab,
+            commands::browser_select_tab,
+            commands::browser_close_tab,
             commands::browser_history,
             commands::browser_reload,
             commands::browser_close,
+            commands::browser_set_layout,
+            commands::browser_zoom,
+            commands::browser_open_external,
             commands::list_detected,
             commands::clear_detected,
             commands::blocker_status,

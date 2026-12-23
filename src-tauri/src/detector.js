@@ -264,8 +264,37 @@
     return btn;
   }
 
-  function videoAt(x, y) {
-    var vids = document.getElementsByTagName('video');
+  /** Videos in the document plus those inside open shadow roots on `path`. */
+  function videoCandidates(path) {
+    var list = Array.prototype.slice.call(document.getElementsByTagName('video'));
+    if (path) {
+      for (var i = 0; i < path.length; i++) {
+        var el = path[i];
+        if (el instanceof HTMLVideoElement && list.indexOf(el) < 0) list.push(el);
+        if (el && el.shadowRoot) {
+          var inner = el.shadowRoot.querySelectorAll('video');
+          for (var j = 0; j < inner.length; j++) if (list.indexOf(inner[j]) < 0) list.push(inner[j]);
+        }
+      }
+    }
+    return list;
+  }
+
+  /** Every video, including in open shadow roots (used on key press only). */
+  function allVideos() {
+    var list = Array.prototype.slice.call(document.getElementsByTagName('video'));
+    var all = document.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot) {
+        var inner = all[i].shadowRoot.querySelectorAll('video');
+        for (var j = 0; j < inner.length; j++) list.push(inner[j]);
+      }
+    }
+    return list;
+  }
+
+  function videoAt(x, y, path) {
+    var vids = videoCandidates(path);
     var best = null;
     var bestArea = 0;
     for (var i = 0; i < vids.length; i++) {
@@ -310,7 +339,7 @@
       var now = Date.now();
       if (now - lastMove < 100) return;
       lastMove = now;
-      var v = videoAt(e.clientX, e.clientY);
+      var v = videoAt(e.clientX, e.clientY, e.composedPath ? e.composedPath() : null);
       if (v) show(v);
     },
     { capture: true, passive: true }
@@ -348,7 +377,7 @@
 
   // ---- keyboard: Alt+Shift+D picks the largest visible video ----
   function largestVisibleVideo() {
-    var vids = document.getElementsByTagName('video');
+    var vids = allVideos();
     var best = null;
     var bestScore = 0;
     for (var i = 0; i < vids.length; i++) {
@@ -386,27 +415,59 @@
   );
 
   // ---- cosmetic filtering (top frame only) ----
-  function addCss(text) {
+  var cosmeticSheet = null;
+  var cosmeticStyle = null;
+
+  /** Sets the element-hiding CSS, replacing what an earlier page set. */
+  function setCss(text) {
     try {
-      var sheet = new CSSStyleSheet();
-      sheet.replaceSync(text);
-      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+      if (!cosmeticSheet) {
+        cosmeticSheet = new CSSStyleSheet();
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([cosmeticSheet]);
+      }
+      cosmeticSheet.replaceSync(text || '');
       return;
     } catch (_) {}
     try {
-      var s = document.createElement('style');
-      s.textContent = text;
-      (document.head || document.documentElement).appendChild(s);
+      if (!cosmeticStyle) {
+        cosmeticStyle = document.createElement('style');
+        (document.head || document.documentElement).appendChild(cosmeticStyle);
+      }
+      cosmeticStyle.textContent = text || '';
     } catch (_) {}
   }
 
-  if (isTop) {
+  function loadPageConfig() {
     invoke('page_config', {})
       .then(function (cfg) {
         if (!cfg) return;
         overlayEnabled = cfg.overlay !== false;
-        if (cfg.css) addCss(cfg.css);
+        setCss(cfg.css);
       })
       .catch(function () {});
+  }
+
+  if (isTop) {
+    loadPageConfig();
+
+    // Single-page apps change the URL without loading a page. Tell the app,
+    // so the tab and "found media" follow, and refresh the cosmetic CSS.
+    var lastHref = location.href;
+    var checkUrl = function () {
+      if (location.href === lastHref) return;
+      lastHref = location.href;
+      send({ kind: 'navigated', url: location.href, title: document.title || null });
+      loadPageConfig();
+    };
+    ['pushState', 'replaceState'].forEach(function (name) {
+      var original = history[name];
+      if (typeof original !== 'function') return;
+      history[name] = function () {
+        var result = original.apply(this, arguments);
+        setTimeout(checkUrl, 0);
+        return result;
+      };
+    });
+    window.addEventListener('popstate', checkUrl);
   }
 })();

@@ -31,12 +31,12 @@ pub async fn args(app: &AppHandle, s: &Settings) -> (Vec<String>, Option<CookieF
     }
 }
 
-/// Writes the built-in browser's cookies in Netscape format. Needs the
-/// browser window to exist.
+/// Writes the built-in browser's cookies in Netscape format. Needs a browser
+/// tab to be open (all tabs share one profile).
 async fn export_builtin(app: &AppHandle) -> Option<CookieFile> {
-    let window = app.get_webview_window(crate::browser::LABEL)?;
+    let webview = crate::browser::any_webview(app)?;
     // Reading cookies on the main thread deadlocks on Windows: use a worker.
-    let cookies = tauri::async_runtime::spawn_blocking(move || window.cookies()).await.ok()?.ok()?;
+    let cookies = tauri::async_runtime::spawn_blocking(move || webview.cookies()).await.ok()?.ok()?;
     if cookies.is_empty() {
         return None;
     }
