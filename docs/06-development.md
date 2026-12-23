@@ -21,6 +21,7 @@ npm run dev             # UI only, in a normal browser, with sample data
 npm run typecheck       # TypeScript
 npm run build           # type-check + production UI build into dist/
 npm run test:rust       # cargo test
+npm run a11y            # accessibility: axe-core on every screen + keyboard checks (needs Chrome/Edge; CHROME_PATH to override)
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test -- --ignored real_tool_downloads --nocapture   # real tool downloads (network)
 npm run tauri build     # installers for this OS, in src-tauri/target/release/bundle/
@@ -80,6 +81,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 
 | Area | Tests |
 |---|---|
+| UI accessibility (`scripts/a11y.mjs`) | axe-core on 7 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`) |
 | `ytdlp.rs` | Format selectors, probe parsing, DRM filtering, `--` separator, invalid format ids |
@@ -92,7 +94,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 
 ## CI and releases
 
-- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows.
+- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm run a11y` on Ubuntu.
 - `.github/workflows/release.yml`: on a `v*` tag, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), and attaches them to a **draft** GitHub release.
 
 To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then `git tag v0.2.0 && git push --tags`, check the draft and publish it.
@@ -134,6 +136,12 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] A link that opens a pop-up → "Blocked a pop-up" notice → "Open it" navigates there.
 - [ ] Clicking a link to a `.zip`/`.exe` → "Blocked a file download" notice; nothing saved.
 - [ ] Settings → Update now → lists show "just now".
+
+**Accessibility**
+- [ ] Keyboard only: reach every control with Tab; the quality picker moves with arrow keys; the dialog keeps focus and Escape closes it.
+- [ ] In the browser, Alt+Shift+D on a page with a video opens the dialog.
+- [ ] Cmd/Ctrl + and − zoom the main window.
+- [ ] Screen reader (VoiceOver / NVDA / Orca): sidebar items, found media, download progress and notifications are announced sensibly.
 
 **Settings**
 - [ ] Change the folder with "Choose…", save, restart → kept.

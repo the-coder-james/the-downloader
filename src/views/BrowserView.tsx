@@ -7,6 +7,7 @@ import { api, errorText, type DetectedMedia } from "../lib/api";
 import { KIND_LABEL, fileName, host, timeAgo } from "../lib/format";
 import { useApp } from "../store";
 import { ToolsSetup } from "../components/ToolsSetup";
+import { Segmented } from "../components/Segmented";
 
 export function BrowserView() {
   const browser = useApp((s) => s.browser);
@@ -81,8 +82,8 @@ export function BrowserView() {
       <header className="view-head">
         <h1>Browser</h1>
         <p className="muted">
-          Browse to a video and click <b>Download this video</b> on it. The page opens in its own window; this panel
-          controls it and lists the media it finds.
+          Browse to a video and click <b>Download this video</b> on it, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>{" "}
+          in the page. The page opens in its own window; this panel controls it and lists the media it finds.
         </p>
       </header>
 
@@ -160,14 +161,16 @@ export function BrowserView() {
         <div className="card-head">
           <h2>Found media</h2>
           <div className="row">
-            <div className="segmented small" role="radiogroup" aria-label="Show">
-              <button role="radio" aria-checked={scope === "page"} className={scope === "page" ? "on" : ""} onClick={() => setScope("page")}>
-                This page
-              </button>
-              <button role="radio" aria-checked={scope === "all"} className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>
-                All pages
-              </button>
-            </div>
+            <Segmented
+              small
+              label="Show media from"
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: "page", label: "This page" },
+                { value: "all", label: "All pages" },
+              ]}
+            />
             {browser.open && (
               <button onClick={getFromPage}>
                 <Download size={16} /> Get video from this page

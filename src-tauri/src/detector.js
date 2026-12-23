@@ -7,7 +7,8 @@
 //   * <video>/<audio> elements and their real (non-blob) sources;
 //   * MediaSource-backed "blob:" videos, which are fed from those manifests;
 //   * EME (DRM) use, so the app can warn that a video may be protected.
-// It also draws a "Download this video" button over videos the pointer is on.
+// It also draws a "Download this video" button over videos the pointer is on,
+// and Alt+Shift+D picks the largest visible video from the keyboard.
 //
 // Subframes post what they find to the top frame, which forwards it to the
 // app. The token only filters out unrelated messages: it is not a security
@@ -222,6 +223,7 @@
     var root = host.attachShadow({ mode: 'closed' });
     btn = document.createElement('button');
     btn.type = 'button';
+    btn.title = 'Send this video to The Downloader (Alt+Shift+D)';
     btn.textContent = '\u2B07  Download this video';
     css(btn, {
       all: 'initial',
@@ -343,6 +345,45 @@
       }, 1800);
     }
   }
+
+  // ---- keyboard: Alt+Shift+D picks the largest visible video ----
+  function largestVisibleVideo() {
+    var vids = document.getElementsByTagName('video');
+    var best = null;
+    var bestScore = 0;
+    for (var i = 0; i < vids.length; i++) {
+      var r = vids[i].getBoundingClientRect();
+      var w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+      var h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      if (w < 80 || h < 45) continue;
+      // A playing video wins over a bigger paused one.
+      var score = w * h * (vids[i].paused ? 1 : 4);
+      if (score > bestScore) {
+        best = vids[i];
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  document.addEventListener(
+    'keydown',
+    function (e) {
+      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== 'KeyD') return;
+      var v = largestVisibleVideo();
+      if (v) {
+        e.preventDefault();
+        e.stopPropagation();
+        pick(v);
+      } else if (isTop) {
+        // The video may be in an iframe this frame can't see into: let the
+        // app offer everything found on the page.
+        e.preventDefault();
+        send({ kind: 'picked', url: null, isBlob: false, title: document.title || null, candidates: recent.slice(-30) });
+      }
+    },
+    true
+  );
 
   // ---- cosmetic filtering (top frame only) ----
   function addCss(text) {

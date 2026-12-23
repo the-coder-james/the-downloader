@@ -33,6 +33,37 @@ export function PickDialog() {
   const [selected, setSelected] = useState<string | null>(null);
   const userChose = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+
+  // Remember where focus was, and give it back when the dialog closes.
+  useEffect(() => {
+    if (!picked) return;
+    returnFocus.current = document.activeElement as HTMLElement | null;
+    return () => {
+      const el = returnFocus.current;
+      if (el && el.isConnected) el.focus();
+    };
+  }, [picked]);
+
+  /** Keeps Tab and Shift+Tab inside the dialog. */
+  function trapTab(e: React.KeyboardEvent) {
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const focusable = Array.from(
+      dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 
   const sources = useMemo<Source[]>(() => {
     if (!picked) return [];
@@ -142,11 +173,20 @@ export function PickDialog() {
 
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="pick-title" tabIndex={-1} ref={dialogRef}>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pick-title"
+        aria-describedby="pick-desc"
+        tabIndex={-1}
+        ref={dialogRef}
+        onKeyDown={trapTab}
+      >
         <header className="dialog-head">
           <div>
             <h2 id="pick-title">Download this video</h2>
-            <p className="muted small">
+            <p className="muted small" id="pick-desc">
               {picked.pageTitle || host(picked.pageUrl)}
               {picked.isBlob ? " · streamed through a blob: player" : ""}
               {picked.height ? ` · playing at ${picked.height}p` : ""}
@@ -198,7 +238,7 @@ export function PickDialog() {
             </ul>
           </aside>
 
-          <section className="pick-main">
+          <section className="pick-main" aria-live="polite" aria-busy={anyLoading}>
             {!current && anyLoading && (
               <div className="empty">
                 <LoaderCircle className="spin" size={28} />

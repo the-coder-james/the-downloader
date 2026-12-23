@@ -3,6 +3,7 @@ import { Download, Film, Music, Radio, TriangleAlert } from "lucide-react";
 import { api, errorText, type FormatInfo, type ProbeResult, type Quality } from "../lib/api";
 import { bytes, duration, formatLabel } from "../lib/format";
 import { useApp } from "../store";
+import { Segmented } from "./Segmented";
 
 const PRESETS: { value: Quality; label: string }[] = [
   { value: "best", label: "Best" },
@@ -74,7 +75,7 @@ export function ProbeCard({ result, onQueued }: Props) {
           {result.duration ? <span className="thumb-time">{duration(result.duration)}</span> : null}
         </div>
         <div className="probe-meta">
-          <h3 title={result.title}>{result.title}</h3>
+          <h2 title={result.title}>{result.title}</h2>
           <p className="muted">
             {[result.uploader, result.extractor === "Generic" ? "Direct stream" : result.extractor]
               .filter(Boolean)
@@ -99,24 +100,24 @@ export function ProbeCard({ result, onQueued }: Props) {
       </div>
 
       <div className="field">
-        <span className="label" id="quality-label">Quality</span>
-        <div className="segmented" role="radiogroup" aria-labelledby="quality-label">
-          {presets.map((p) => (
-            <button
-              key={p.value}
-              role="radio"
-              aria-checked={!selected && quality === p.value}
-              className={!selected && quality === p.value ? "on" : ""}
-              onClick={() => {
-                setQuality(p.value);
-                setFormatId(null);
-              }}
-            >
-              {p.value === "audio" ? <Music size={13} /> : null}
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <span className="label" aria-hidden>Quality</span>
+        <Segmented
+          label="Quality"
+          value={selected ? null : quality}
+          onChange={(q) => {
+            setQuality(q);
+            setFormatId(null);
+          }}
+          options={presets.map((p) => ({
+            value: p.value,
+            label: (
+              <>
+                {p.value === "audio" ? <Music size={13} aria-hidden /> : null}
+                {p.label}
+              </>
+            ),
+          }))}
+        />
       </div>
 
       {result.formats.length > 1 && (
@@ -125,14 +126,14 @@ export function ProbeCard({ result, onQueued }: Props) {
             {showFormats ? "Hide" : "Choose an exact format"} ({result.formats.length})
           </button>
           {showFormats && (
-            <ul className="format-list" role="listbox" aria-label="Formats">
+            <ul className="format-list" aria-label="Formats">
               {result.formats.map((f) => {
                 const l = formatLabel(f);
                 return (
                   <li key={f.id}>
                     <button
-                      role="option"
-                      aria-selected={formatId === f.id}
+                      type="button"
+                      aria-pressed={formatId === f.id}
                       className={formatId === f.id ? "on" : ""}
                       onClick={() => setFormatId(formatId === f.id ? null : f.id)}
                     >

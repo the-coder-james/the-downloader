@@ -152,10 +152,10 @@ export const useApp = create<AppStore>((set, get) => ({
 
   setView: (view) => set({ view }),
 
+  // Toasts dismiss themselves (see Toasts.tsx), pausing while hovered or focused.
   notify: (t) => {
     const id = ++toastId;
     set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
-    setTimeout(() => get().dismiss(id), t.action ? 9000 : 5000);
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 

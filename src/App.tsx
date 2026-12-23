@@ -12,6 +12,8 @@ export default function App() {
   const view = useApp((s) => s.view);
   const ready = useApp((s) => s.ready);
   const init = useApp((s) => s.init);
+  // While the dialog is open, the rest of the app can't be reached or read.
+  const modal = useApp((s) => !!s.picked);
 
   useEffect(() => {
     void init();
@@ -19,8 +21,8 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar />
-      <main className="content">
+      <Sidebar inert={modal} />
+      <main className="content" inert={modal}>
         {!ready ? null : view === "download" ? (
           <DownloadView />
         ) : view === "browser" ? (

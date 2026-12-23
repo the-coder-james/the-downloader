@@ -1,6 +1,9 @@
 import { Download, Globe, ListVideo, Settings, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useApp, type View } from "../store";
 
+/** What a badge count means, for screen readers. */
+const BADGE_MEANING: Partial<Record<View, string>> = { queue: "in progress", browser: "found on this page" };
+
 const ITEMS: { view: View; label: string; Icon: typeof Download }[] = [
   { view: "download", label: "Link", Icon: Download },
   { view: "browser", label: "Browser", Icon: Globe },
@@ -8,7 +11,7 @@ const ITEMS: { view: View; label: string; Icon: typeof Download }[] = [
   { view: "settings", label: "Settings", Icon: Settings },
 ];
 
-export function Sidebar() {
+export function Sidebar({ inert }: { inert?: boolean }) {
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
   const jobs = useApp((s) => s.jobs);
@@ -23,7 +26,7 @@ export function Sidebar() {
   const badge: Partial<Record<View, number>> = { queue: active, browser: found };
 
   return (
-    <nav className="sidebar" aria-label="Main">
+    <nav className="sidebar" aria-label="Main" inert={inert}>
       <div className="brand">
         <span className="logo" aria-hidden>
           <Download size={18} strokeWidth={2.5} />
@@ -33,11 +36,26 @@ export function Sidebar() {
       <ul>
         {ITEMS.map(({ view: v, label, Icon }) => (
           <li key={v}>
-            <button className={view === v ? "on" : ""} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
-              <Icon size={18} />
-              <span>{label}</span>
-              {badge[v] ? <span className="count">{badge[v]}</span> : null}
-              {v === "settings" && missing ? <TriangleAlert size={14} className="bad" aria-label="A required tool is missing" /> : null}
+            <button
+              className={view === v ? "on" : ""}
+              aria-current={view === v ? "page" : undefined}
+              title={label}
+              onClick={() => setView(v)}
+            >
+              <Icon size={18} aria-hidden />
+              <span className="nav-label">{label}</span>
+              {badge[v] ? (
+                <>
+                  <span className="count" aria-hidden>{badge[v]}</span>
+                  <span className="sr-only">, {badge[v]} {BADGE_MEANING[v]}</span>
+                </>
+              ) : null}
+              {v === "settings" && missing ? (
+                <>
+                  <TriangleAlert size={14} className="bad" aria-hidden />
+                  <span className="sr-only">, a required tool is missing</span>
+                </>
+              ) : null}
             </button>
           </li>
         ))}

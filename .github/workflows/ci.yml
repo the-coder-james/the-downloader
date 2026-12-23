@@ -46,6 +46,12 @@ jobs:
       - name: Type-check and build the UI
         run: npm run build
 
+      - name: Accessibility audit (axe-core + keyboard checks)
+        if: runner.os == 'Linux'
+        run: npm run a11y
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
       - name: Clippy
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings

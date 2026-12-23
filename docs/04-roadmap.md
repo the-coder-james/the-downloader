@@ -46,13 +46,14 @@ Status as of 2026-12-23, on branch `phase-1`:
 | Bug fix: "Open" and "Show in folder" were refused by the opener plugin's path scope; now done in Rust from the job's own file path | ✅ Fixed | |
 | Manual test pass on macOS 14+, Windows 11, Ubuntu 24.04 using the checklist; fix what breaks | ⏳ To do: needs someone clicking through the app | Checklist green on all three |
 | Code signing: Apple Developer ID + notarization (workflow ready for the secrets); Windows Authenticode (Azure Trusted Signing or an OV certificate) | ⏳ Waiting for certificates | No Gatekeeper/SmartScreen block on install |
-| Accessibility pass (keyboard-only use, screen reader labels, contrast) | ⏳ To do | No blocking issue in an audit |
+| Accessibility pass (keyboard-only use, screen reader labels, contrast) | ✅ Automated part done: 10 issues fixed (sidebar names at narrow widths, light-theme contrast, heading order, radio-group keyboard pattern, dialog focus trap and return, toast timing and announcements, zoom, Alt+Shift+D to pick a video). `npm run a11y` (axe + keyboard checks) is clean and runs in CI. ⏳ Still to do: a real screen-reader pass (VoiceOver, NVDA, Orca) and Windows forced-colors | No blocking issue in an audit |
 
 ## Phase 2: browser experience (≈ 3 weeks)
 
 - **Embed the browser in the main window** using the multi-webview API (`tauri` `unstable` feature, `Window::add_child`), positioned from a placeholder element and resized with it. Keep the separate window as a fallback on platforms where it misbehaves.
 - **Tabs** (several child webviews sharing the browser profile).
-- Better button placement: follow open shadow roots; position over iframes from the top frame; a keyboard shortcut to pick the largest playing video.
+- Better button placement: follow open shadow roots; position over iframes from the top frame. (The keyboard shortcut, Alt+Shift+D, shipped in phase 1.)
+- Zoom for the browser window from the app panel (not via the page, so remote pages get no zoom permission).
 - SPA awareness: watch `history.pushState` so page grouping and cosmetic CSS follow in-app navigation.
 - Bookmarks and history for the built-in browser; "Open current page in the system browser".
 - Clipboard watcher (opt-in): offer to download a copied video link.

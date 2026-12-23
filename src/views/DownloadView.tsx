@@ -85,14 +85,14 @@ export function DownloadView() {
           <div className="how-item">
             <Link size={20} />
             <div>
-              <h3>Paste a link</h3>
+              <h2 className="h3">Paste a link</h2>
               <p className="muted small">Works with the 1,800+ sites yt-dlp supports, and with direct stream links.</p>
             </div>
           </div>
           <div className="how-item">
             <MousePointerClick size={20} />
             <div>
-              <h3>Or click the video</h3>
+              <h2 className="h3">Or click the video</h2>
               <p className="muted small">
                 For "blob:" videos and sites yt-dlp doesn't know, browse to the page in the{" "}
                 <button className="link" onClick={() => setView("browser")}>built-in browser</button> and click the

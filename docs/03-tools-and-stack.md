@@ -52,6 +52,7 @@ All six URLs were checked live while writing this. Lists are fetched on first st
 | Tool | Use |
 |---|---|
 | `cargo test` | 31 unit and socket-level tests (classification, progress parsing, probe parsing, argument safety, blocker rules, proxy tunnelling and refusals, error advice, slot limiter, checksums, archive extraction) |
+| `npm run a11y` | axe-core 4.14 + puppeteer-core 26 (uses the installed Chrome): WCAG 2.2 AA audit of every screen and keyboard checks |
 | `cargo test -- --ignored real_tool_downloads` | Downloads, verifies, unpacks and runs the real tools for this machine (network, ~200 MB) |
 | GitHub Actions | `ci.yml` (checks on three OSes), `release.yml` (installers on `v*` tags) |
 | `cargo clippy --all-targets` | Lints (currently clean) |
