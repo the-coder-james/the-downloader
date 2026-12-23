@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-tool"
+description = "Enables the remove_tool command without any pre-configured scope."
+commands.allow = ["remove_tool"]
+
+[[permission]]
+identifier = "deny-remove-tool"
+description = "Denies the remove_tool command without any pre-configured scope."
+commands.deny = ["remove_tool"]

@@ -1,6 +1,5 @@
 import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, RotateCw, Trash2, X } from "lucide-react";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, errorText, type JobInfo, type Quality } from "../lib/api";
+import { api, errorText, type JobInfo } from "../lib/api";
 import { bytes, duration, speed } from "../lib/format";
 import { useApp } from "../store";
 
@@ -59,7 +58,10 @@ export function QueueView() {
       <header className="view-head row-between">
         <div>
           <h1>Downloads</h1>
-          <p className="muted">{active ? `${active} in progress` : "Nothing in progress"}</p>
+          <p className="muted">
+            {active ? `${active} in progress` : "Nothing in progress"}
+            {list.length > active ? ` · ${list.length - active} finished` : ""}
+          </p>
         </div>
         {list.length > active && (
           <button onClick={clearFinished}>
@@ -95,12 +97,18 @@ export function QueueView() {
                     <span style={{ width: `${j.progress}%` }} />
                   </div>
                 )}
-                <div className={`job-status small ${j.status === "error" ? "bad" : "muted"}`} title={statusLine(j)}>
+                <div className={`job-status small ${j.status === "error" ? "bad wrap" : "muted"}`} title={statusLine(j)}>
                   {j.status === "done" && <CircleCheck size={13} className="ok" />}
-                  {j.status === "error" && <CircleX size={13} />}
+                  {j.status === "error" && <CircleX size={13} className="flex-none" />}
                   {j.status === "processing" && <LoaderCircle size={13} className="spin" />}
                   {statusLine(j)}
                 </div>
+                {j.status === "error" && j.errorDetail && (
+                  <details className="error-detail small">
+                    <summary>What yt-dlp said</summary>
+                    <code>{j.errorDetail}</code>
+                  </details>
+                )}
               </div>
               <div className="job-actions">
                 {ACTIVE.has(j.status) && (
@@ -110,10 +118,10 @@ export function QueueView() {
                 )}
                 {j.status === "done" && j.filePath && (
                   <>
-                    <button className="icon" aria-label="Play" title="Open" onClick={() => act(() => openPath(j.filePath!))}>
+                    <button className="icon" aria-label="Open" title="Open" onClick={() => act(() => api.openFile(j.id))}>
                       <Play size={16} />
                     </button>
-                    <button className="icon" aria-label="Show in folder" title="Show in folder" onClick={() => act(() => revealItemInDir(j.filePath!))}>
+                    <button className="icon" aria-label="Show in folder" title="Show in folder" onClick={() => act(() => api.revealFile(j.id))}>
                       <FolderOpen size={16} />
                     </button>
                   </>
@@ -124,12 +132,36 @@ export function QueueView() {
                     aria-label="Retry"
                     title="Retry"
                     onClick={() =>
-                      act(() =>
-                        api.startDownload({ url: j.url, title: j.title, thumbnail: j.thumbnail, quality: j.quality as Quality }),
-                      )
+                      act(async () => {
+                        const next = await api.retryDownload(j.id);
+                        useApp.setState((s) => {
+                          const jobs = { ...s.jobs, [next.id]: next };
+                          delete jobs[j.id];
+                          return { jobs };
+                        });
+                      })
                     }
                   >
                     <RotateCw size={16} />
+                  </button>
+                )}
+                {!ACTIVE.has(j.status) && (
+                  <button
+                    className="icon"
+                    aria-label="Remove from list"
+                    title="Remove from list (the file stays)"
+                    onClick={() =>
+                      act(async () => {
+                        await api.removeJob(j.id);
+                        useApp.setState((s) => {
+                          const jobs = { ...s.jobs };
+                          delete jobs[j.id];
+                          return { jobs };
+                        });
+                      })
+                    }
+                  >
+                    <Trash2 size={16} />
                   </button>
                 )}
               </div>

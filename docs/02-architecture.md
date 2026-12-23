@@ -129,6 +129,8 @@ The browser window loads hostile content, so the design limits what a page can r
 7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate.
 8. **Main window CSP.** `default-src 'self'`; images may come from https (for thumbnails); connections only to the IPC.
 9. **Non-video downloads are refused** in the browser window (installers and archives are a classic malware route); media downloads are handed to yt-dlp instead.
+10. **No file-system permissions for the UI.** The main window has no opener or file-system plugin permission. "Open" and "Show in folder" are Rust commands that take a job id and use the path the job recorded.
+11. **Tools are verified before use.** Downloaded tools must match their published SHA-256, and archive entries are reduced to plain file names before writing (ADR-0007).
 
 Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 
@@ -138,9 +140,9 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 |---|---|
 | `lib.rs` | Builder, plugin setup, state, background tasks (filter load/update, status ticker), command registration |
 | `commands.rs` | Every `#[tauri::command]`: input cleaning, which window may call what |
-| `state.rs` | `AppState`: settings, jobs, download slots (semaphore), found media, blocker, proxy port, page info |
+| `state.rs` | `AppState`: settings, jobs, download slots (`Slots`, a limiter whose size can change at run time), found media, blocker, proxy port, page info |
 | `settings.rs` | `Settings` (camelCase JSON in the app config folder), `sanitize()` |
-| `tools.rs` | Finding yt-dlp, ffmpeg and deno (configured path → `PATH` → known folders), versions, child `PATH` |
+| `tools.rs` | Finding yt-dlp, ffmpeg and deno (custom path → app's copy → `PATH` → known folders), versions, child `PATH` |
 | `ytdlp.rs` | Probe (`-J` → `ProbeResult`, DRM filtering), format selectors, download arguments, templates |
 | `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel, part 1/2 tracking, error capture |
 | `browser.rs` | Browser window: proxy, profile, init script, navigation/pop-up/download policies, page and title tracking |
@@ -149,6 +151,9 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `proxy.rs` | Minimal HTTP/CONNECT proxy using tokio |
 | `blocker.rs` | Filter lists, two engines, host and URL checks, cosmetic CSS, counters, updates |
 | `cookies.rs` | Netscape `cookies.txt` export from the browser webview, or `--cookies-from-browser` |
+| `managed.rs` | Downloads, verifies (SHA-256), installs, updates and removes the app's own yt-dlp, ffmpeg/ffprobe and Deno (ADR-0007) |
+| `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
+| `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text |
 
 ## Commands and events
 
@@ -157,7 +162,10 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `get_settings`, `save_settings` | main | Read and write settings (also reconfigures the blocker) |
 | `tool_status` | main | yt-dlp/ffmpeg/deno paths and versions |
 | `probe` | main | `yt-dlp -J` on a URL with optional referer |
-| `start_download`, `cancel_download`, `list_jobs`, `clear_finished` | main | Job control |
+| `start_download`, `retry_download`, `cancel_download`, `remove_job`, `list_jobs`, `clear_finished` | main | Job control (retry repeats the same format and referer) |
+| `open_file`, `reveal_file` | main | Open a finished download, or show it in its folder. They take a job id, never a path |
+| `install_tool`, `check_tool_updates`, `remove_tool` | main | Managed tools |
+| `diagnostics`, `open_logs` | main | Support: redacted report, log folder |
 | `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the browser window |
 | `list_detected`, `clear_detected` | main | Found media |
 | `blocker_status`, `update_filter_lists` | main | Shield status, list refresh |
@@ -173,6 +181,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `navigation-blocked` | URL, reason: `malware`, `popup`, `download` or `scheme` |
 | `blocker-status` | `BlockerStatus` (sent at most once a second, only on change) |
 | `drm-detected` | page URL, key system |
+| `tool-progress` | Tool install stage and bytes |
+| `tool-updated` | Name and version after an automatic update |
 
 ## yt-dlp contract
 
@@ -196,9 +206,12 @@ Missing values print as `NA`; byte counts can be floats. Both cases are handled 
 | Filter lists | `…/dev.thedownloader.desktop/filters/*.txt` (data dir) |
 | Browser profile | `…/dev.thedownloader.desktop/browser-profile/` (Windows/Linux); a WebKit profile on macOS |
 | Temporary cookies | `~/Library/Caches/dev.thedownloader.desktop/cookies/<uuid>.txt`, deleted after each run |
+| App's own tools | `…/dev.thedownloader.desktop/bin/` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`, `manifest.json`) |
+| Download history | `…/dev.thedownloader.desktop/history.json` (last 500) |
+| Logs | `~/Library/Logs/dev.thedownloader.desktop/The Downloader.log` (2 MB, 3 kept) |
 | Downloads | The folder chosen in Settings (defaults to the OS Downloads folder) |
 
-The job history is kept in memory for now; saving it is phase 1.
+
 
 ## Platform matrix
 
@@ -216,5 +229,4 @@ The job history is kept in memory for now; saving it is phase 1.
 - The browser is a separate window with one tab. Embedding it in the main window needs Tauri's `unstable` multi-webview API (phase 2).
 - HTTPS ad blocking works on host names only. Ads served from the site's own host (YouTube ads, for example) are not blocked. Cosmetic filtering hides many leftover ad boxes. Full-URL blocking is phase 4.
 - The "Download this video" button misses `<video>` elements inside closed shadow roots and canvas-based players. "Get video from this page" and the "Found media" list still work there.
-- The number of downloads at once is fixed when the app starts.
-- yt-dlp and ffmpeg must be installed by the user. Bundling and auto-update are phase 1.
+- Installing the tools needs internet on first run (no offline installer yet).

@@ -10,8 +10,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::state::{now_ms, AppState};
-use crate::{cookies, tools, ytdlp};
+use crate::state::{now_ms, AppState, Job};
+use crate::{cookies, detect, errors, history, tools, ytdlp};
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -28,7 +28,7 @@ pub struct DownloadRequest {
     pub quality: Option<String>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum JobStatus {
     Queued,
@@ -39,11 +39,18 @@ pub enum JobStatus {
     Cancelled,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct JobInfo {
     pub id: String,
     pub url: String,
+    /// Kept so Retry repeats exactly the same download.
+    #[serde(default)]
+    pub referer: Option<String>,
+    #[serde(default)]
+    pub format_id: Option<String>,
+    #[serde(default)]
+    pub format_needs_audio: Option<bool>,
     pub title: String,
     pub thumbnail: Option<String>,
     pub quality: String,
@@ -57,7 +64,11 @@ pub struct JobInfo {
     pub part: u32,
     pub stage: Option<String>,
     pub file_path: Option<String>,
+    /// Advice when the error is a known one, otherwise yt-dlp's own text.
     pub error: Option<String>,
+    /// yt-dlp's original error text, when `error` is advice.
+    #[serde(default)]
+    pub error_detail: Option<String>,
     pub created_at: u64,
     pub finished_at: Option<u64>,
 }
@@ -67,6 +78,9 @@ impl JobInfo {
         Self {
             id: id.to_string(),
             url: req.url.clone(),
+            referer: req.referer.clone(),
+            format_id: req.format_id.clone(),
+            format_needs_audio: req.format_needs_audio,
             title: req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| req.url.clone()),
             thumbnail: req.thumbnail.clone(),
             quality: quality.to_string(),
@@ -80,6 +94,7 @@ impl JobInfo {
             stage: None,
             file_path: None,
             error: None,
+            error_detail: None,
             created_at: now_ms(),
             finished_at: None,
         }
@@ -88,6 +103,66 @@ impl JobInfo {
     pub fn is_finished(&self) -> bool {
         matches!(self.status, JobStatus::Done | JobStatus::Error | JobStatus::Cancelled)
     }
+
+    /// The request that repeats this download.
+    pub fn request(&self) -> DownloadRequest {
+        DownloadRequest {
+            url: self.url.clone(),
+            title: Some(self.title.clone()).filter(|t| t != &self.url),
+            thumbnail: self.thumbnail.clone(),
+            referer: self.referer.clone(),
+            format_id: self.format_id.clone(),
+            format_needs_audio: self.format_needs_audio,
+            quality: Some(self.quality.clone()),
+        }
+    }
+
+    fn fail(&mut self, raw: &str) {
+        let raw = errors::clean(raw);
+        match errors::explain(&raw) {
+            Some(advice) => {
+                self.error = Some(advice.to_string());
+                self.error_detail = Some(raw);
+            }
+            None => {
+                self.error = Some(raw);
+                self.error_detail = None;
+            }
+        }
+        self.status = JobStatus::Error;
+        self.finished_at = Some(now_ms());
+    }
+}
+
+fn host(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// Validates a request, adds the job and starts it. Shared by Download and Retry.
+pub fn start(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
+    let state = app.state::<AppState>();
+    let url = detect::clean_url(&request.url).ok_or("Only http:// and https:// addresses can be downloaded")?;
+    let mut request = request;
+    request.url = url.to_string();
+    request.referer = request.referer.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
+    request.title = request.title.map(|t| t.chars().take(300).collect());
+    request.thumbnail = request.thumbnail.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
+    if let Some(q) = &request.quality {
+        if !crate::settings::QUALITIES.contains(&q.as_str()) {
+            request.quality = None;
+        }
+    }
+
+    let quality = request.quality.clone().unwrap_or_else(|| state.settings().default_quality);
+    let id = uuid::Uuid::new_v4().to_string();
+    let info = JobInfo::new(&id, &request, &quality);
+    let (tx, rx) = oneshot::channel();
+    state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx) });
+    log::info!("job {id} queued ({}, {quality})", host(&request.url));
+    emit(app, &info);
+    history::save(app);
+    tauri::async_runtime::spawn(run(app.clone(), id, request, rx));
+    Ok(info)
 }
 
 fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) -> Option<JobInfo> {
@@ -108,6 +183,14 @@ pub fn emit(app: &AppHandle, info: &JobInfo) {
 fn set(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) {
     if let Some(info) = update(app, id, f) {
         emit(app, &info);
+        if info.is_finished() {
+            match info.status {
+                JobStatus::Done => log::info!("job {id} done"),
+                JobStatus::Error => log::warn!("job {id} failed: {}", info.error_detail.as_ref().or(info.error.as_ref()).map(String::as_str).unwrap_or("")),
+                _ => log::info!("job {id} cancelled"),
+            }
+            history::save(app);
+        }
     }
 }
 
@@ -165,12 +248,12 @@ pub fn parse_progress(line: &str) -> Option<Progress> {
 /// Runs one job to the end. Waits for a free download slot first.
 pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: oneshot::Receiver<()>) {
     let state = app.state::<AppState>();
-    let slots = state.download_slots.clone();
-    let permit = tokio::select! {
-        p = slots.acquire_owned() => p.ok(),
+    let slots = state.slots.clone();
+    let slot = tokio::select! {
+        g = slots.acquire() => Some(g),
         _ = &mut cancel => None,
     };
-    if permit.is_none() {
+    if slot.is_none() {
         set(&app, &id, |j| {
             j.status = JobStatus::Cancelled;
             j.finished_at = Some(now_ms());
@@ -180,11 +263,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
 
     let settings = state.settings();
     let Some(bin) = tools::ytdlp(&settings) else {
-        set(&app, &id, |j| {
-            j.status = JobStatus::Error;
-            j.error = Some("yt-dlp was not found. Install it or set its path in Settings.".into());
-            j.finished_at = Some(now_ms());
-        });
+        set(&app, &id, |j| j.fail("yt-dlp was not found. Install it from Settings → Tools, or set its path there."));
         return;
     };
 
@@ -199,11 +278,8 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            set(&app, &id, |j| {
-                j.status = JobStatus::Error;
-                j.error = Some(format!("Could not start yt-dlp: {e}"));
-                j.finished_at = Some(now_ms());
-            });
+            let msg = format!("Could not start yt-dlp: {e}");
+            set(&app, &id, |j| j.fail(&msg));
             return;
         }
     };
@@ -316,33 +392,26 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
 
     let status = child.wait().await;
     let ok = status.map(|s| s.success()).unwrap_or(false);
+    let dir = PathBuf::from(&settings.download_dir);
+    let raw_error = if !dir.is_dir() {
+        // A wrong folder makes yt-dlp fail with a confusing message.
+        format!("The download folder does not exist: {}. Choose another one in Settings.", dir.display())
+    } else {
+        last_error.clone().or_else(|| tail.last().cloned()).unwrap_or_else(|| "yt-dlp stopped with an error".into())
+    };
     set(&app, &id, |j| {
         j.speed = None;
         j.eta = None;
         j.stage = None;
-        j.finished_at = Some(now_ms());
         if ok {
             j.status = JobStatus::Done;
             j.progress = 100.0;
+            j.finished_at = Some(now_ms());
         } else {
-            j.status = JobStatus::Error;
-            j.error = Some(
-                last_error
-                    .clone()
-                    .or_else(|| tail.last().cloned())
-                    .unwrap_or_else(|| "yt-dlp stopped with an error".into()),
-            );
+            j.fail(&raw_error);
         }
     });
-    // The download folder may not exist when the path is wrong: say so.
-    if !ok {
-        let dir = PathBuf::from(&settings.download_dir);
-        if !dir.is_dir() {
-            set(&app, &id, |j| {
-                j.error = Some(format!("The download folder does not exist: {}", dir.display()));
-            });
-        }
-    }
+    drop(slot);
 }
 
 #[cfg(test)]

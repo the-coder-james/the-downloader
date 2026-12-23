@@ -265,3 +265,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   .pick-body { grid-template-columns: 220px 1fr; }
   .settings .setting { grid-template-columns: 1fr; gap: 6px; }
 }
+
+/* ---------- phase 1 ---------- */
+.pre-line { white-space: pre-line; }
+.flex-none { flex: none; }
+.job-status.wrap { white-space: normal; align-items: flex-start; }
+.job-status.wrap svg { margin-top: 2px; }
+.error-detail summary { cursor: pointer; color: var(--text-muted); }
+.error-detail code { display: block; margin-top: 4px; font-family: var(--mono); font-size: 11.5px; color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.setup { border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--bg-card); }
+.setup-head { display: flex; gap: 14px; }
+.setup-head > svg { flex: none; color: var(--accent); margin-top: 2px; }
+.setup-head h2 { margin-bottom: 4px; }
+.setup .row-between { align-items: center; }
+.setup-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.setup-list li { display: grid; grid-template-columns: 80px 1fr; gap: 12px; align-items: center; }
+.tool-progress { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 420px; }
+.settings .setting > div > .row { flex-wrap: wrap; }
+.settings .code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

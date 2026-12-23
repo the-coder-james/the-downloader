@@ -7,8 +7,8 @@
 | [03-tools-and-stack.md](03-tools-and-stack.md) | Every library, tool and filter list, with versions and reasons; alternatives considered |
 | [04-roadmap.md](04-roadmap.md) | Phases 0–6 with deliverables and exit criteria, risks, open questions |
 | [05-protection.md](05-protection.md) | Ad, tracker, malware, pop-up and download protection: design, lists, limits, tests |
-| [06-development.md](06-development.md) | Setup per OS, commands, UI preview mode, adding a command, tests, manual test checklist |
-| [adr/](adr/) | Architecture decision records 0001–0006 |
+| [06-development.md](06-development.md) | Setup per OS, commands, UI preview mode, adding a command, tests, CI, releases and signing, manual test checklist |
+| [adr/](adr/) | Architecture decision records 0001–0007 |
 
 ## Screens (prototype, sample data)
 

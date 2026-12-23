@@ -20,14 +20,36 @@ export interface Settings {
   maxConcurrent: number;
   homePage: string;
   showOverlay: boolean;
+  autoUpdateTools: boolean;
 }
 
+export type ToolName = "yt-dlp" | "ffmpeg" | "deno";
+
 export interface ToolInfo {
-  name: string;
+  name: ToolName;
   path: string | null;
   version: string | null;
   required: boolean;
   purpose: string;
+  /** Which copy is in use; null when not found. */
+  source: "custom" | "managed" | "system" | null;
+  /** The app can download this tool on this system. */
+  canManage: boolean;
+  /** The app has its own copy. */
+  managed: boolean;
+  updateAvailable: boolean;
+  checkedAt: number | null;
+  installing: boolean;
+}
+
+export interface ToolProgress {
+  tool: ToolName;
+  stage: "downloading" | "verifying" | "extracting" | "done" | "error";
+  downloaded: number;
+  total: number | null;
+  part: number;
+  parts: number;
+  message: string | null;
 }
 
 export interface FormatInfo {
@@ -66,6 +88,9 @@ export type JobStatus = "queued" | "downloading" | "processing" | "done" | "erro
 export interface JobInfo {
   id: string;
   url: string;
+  referer: string | null;
+  formatId: string | null;
+  formatNeedsAudio: boolean | null;
   title: string;
   thumbnail: string | null;
   quality: string;
@@ -78,7 +103,10 @@ export interface JobInfo {
   part: number;
   stage: string | null;
   filePath: string | null;
+  /** Plain advice when the error is a known one, otherwise yt-dlp's text. */
   error: string | null;
+  /** yt-dlp's own text, when `error` is advice. */
+  errorDetail: string | null;
   createdAt: number;
   finishedAt: number | null;
 }
@@ -162,8 +190,17 @@ export const api = {
     invoke<ProbeResult>("probe", { request: { url, referer: referer ?? null } }),
   startDownload: (request: DownloadRequest) => invoke<JobInfo>("start_download", { request }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
+  retryDownload: (id: string) => invoke<JobInfo>("retry_download", { id }),
+  removeJob: (id: string) => invoke<void>("remove_job", { id }),
   listJobs: () => invoke<JobInfo[]>("list_jobs"),
   clearFinished: () => invoke<void>("clear_finished"),
+  openFile: (id: string) => invoke<void>("open_file", { id }),
+  revealFile: (id: string) => invoke<void>("reveal_file", { id }),
+  installTool: (name: ToolName) => invoke<string | null>("install_tool", { name }),
+  checkToolUpdates: () => invoke<ToolName[]>("check_tool_updates"),
+  removeTool: (name: ToolName) => invoke<void>("remove_tool", { name }),
+  diagnostics: () => invoke<{ text: string }>("diagnostics"),
+  openLogs: () => invoke<void>("open_logs"),
   browserOpen: (url?: string) => invoke<string>("browser_open", { url: url ?? null }),
   browserNavigate: (url: string) => invoke<string>("browser_navigate", { url }),
   browserHistory: (direction: "back" | "forward") => invoke<void>("browser_history", { direction }),

@@ -12,6 +12,8 @@ import {
   type ProbeResult,
   type Settings,
   type ToolInfo,
+  type ToolName,
+  type ToolProgress,
 } from "./lib/api";
 import { host } from "./lib/format";
 
@@ -37,6 +39,8 @@ interface AppStore {
   view: View;
   settings: Settings | null;
   tools: ToolInfo[];
+  /** Live install progress per tool (cleared when it finishes). */
+  toolProgress: Partial<Record<ToolName, ToolProgress>>;
   jobs: Record<string, JobInfo>;
   detected: DetectedMedia[];
   blocker: BlockerStatus | null;
@@ -52,6 +56,8 @@ interface AppStore {
   dismiss: (id: number) => void;
   saveSettings: (s: Settings) => Promise<void>;
   refreshTools: () => Promise<void>;
+  /** Installs the tools one after another. Returns true if all worked. */
+  installTools: (names: ToolName[]) => Promise<boolean>;
   runProbe: (url: string, referer?: string | null) => Promise<void>;
   resetProbe: () => void;
   closePicked: () => void;
@@ -66,6 +72,7 @@ export const useApp = create<AppStore>((set, get) => ({
   view: "download",
   settings: null,
   tools: [],
+  toolProgress: {},
   jobs: {},
   detected: [],
   blocker: null,
@@ -94,6 +101,15 @@ export const useApp = create<AppStore>((set, get) => ({
     await listen<BrowserState>("browser-state", (e) => set({ browser: { ...e.payload, open: true } }));
     await listen("browser-closed", () => set({ browser: { url: "", title: "", loading: false, open: false } }));
     await listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload }));
+    await listen<ToolProgress>("tool-progress", (e) => {
+      const p = e.payload;
+      set((s) => ({ toolProgress: { ...s.toolProgress, [p.tool]: p } }));
+      if (p.stage === "done" || p.stage === "error") void get().refreshTools();
+    });
+    await listen<{ name: ToolName; version: string | null }>("tool-updated", (e) => {
+      get().notify({ kind: "success", text: `${e.payload.name} was updated${e.payload.version ? ` to ${e.payload.version}` : ""}` });
+      void get().refreshTools();
+    });
     await listen<{ pageUrl: string; keySystem: string | null }>("drm-detected", (e) => {
       set((s) => ({ drmPages: [...new Set([...s.drmPages, e.payload.pageUrl])] }));
     });
@@ -161,6 +177,26 @@ export const useApp = create<AppStore>((set, get) => ({
     } catch {
       /* shown as missing */
     }
+  },
+
+  installTools: async (names) => {
+    let ok = true;
+    for (const name of names) {
+      try {
+        const version = await api.installTool(name);
+        get().notify({ kind: "success", text: `Installed ${name}${version ? ` ${version}` : ""}` });
+      } catch (e) {
+        ok = false;
+        get().notify({ kind: "error", text: `${name}: ${errorText(e)}` });
+      }
+      set((s) => {
+        const next = { ...s.toolProgress };
+        delete next[name];
+        return { toolProgress: next };
+      });
+    }
+    await get().refreshTools();
+    return ok;
   },
 
   runProbe: async (url, referer = null) => {

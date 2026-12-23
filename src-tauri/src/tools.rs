@@ -1,15 +1,28 @@
 //! Finds the external tools (yt-dlp, ffmpeg, deno) and reports their versions.
 //!
+//! Search order: the path set in Settings, then the app's own managed copy
+//! (see managed.rs), then PATH, then the usual package-manager folders.
 //! Apps started from Finder or a desktop launcher do not inherit the shell's
-//! PATH, so besides PATH we also look in the usual package-manager folders.
+//! PATH, which is why those folders are searched too.
 
 use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use tauri::AppHandle;
+
+use crate::managed::{self, Tool};
 use crate::settings::Settings;
+
+static MANAGED_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Called once at start-up with `<app data>/bin`.
+pub fn init(managed_dir: PathBuf) {
+    let _ = MANAGED_DIR.set(managed_dir);
+}
 
 fn extra_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -37,12 +50,20 @@ fn extra_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// PATH for child processes: the inherited PATH plus the extra folders, so
-/// yt-dlp can find ffmpeg, deno and aria2c even when launched from the GUI.
+/// PATH for child processes: the managed folder first (so yt-dlp finds the
+/// app's deno and ffprobe), then the inherited PATH, then the extra folders.
 pub fn child_path_env() -> OsString {
-    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(m) = MANAGED_DIR.get() {
+        paths.push(m.clone());
+    }
+    if let Some(p) = std::env::var_os("PATH") {
+        for d in std::env::split_paths(&p) {
+            if !paths.contains(&d) {
+                paths.push(d);
+            }
+        }
+    }
     for d in extra_dirs() {
         if !paths.contains(&d) {
             paths.push(d);
@@ -51,7 +72,7 @@ pub fn child_path_env() -> OsString {
     std::env::join_paths(paths).unwrap_or_default()
 }
 
-fn exe_name(name: &str) -> String {
+pub fn exe_name(name: &str) -> String {
     if cfg!(windows) {
         format!("{name}.exe")
     } else {
@@ -59,18 +80,34 @@ fn exe_name(name: &str) -> String {
     }
 }
 
-/// Configured path first, then PATH, then the extra folders.
-pub fn find(name: &str, configured: &str) -> Option<PathBuf> {
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Custom,
+    Managed,
+    System,
+}
+
+/// Where a tool is and where that copy came from. A custom path that does
+/// not exist counts as not found, so a typo is visible in Settings.
+pub fn locate(name: &str, configured: &str) -> Option<(PathBuf, Source)> {
     let configured = configured.trim();
     if !configured.is_empty() {
         let p = PathBuf::from(configured);
-        return p.is_file().then_some(p);
-    }
-    if let Ok(p) = which::which(name) {
-        return Some(p);
+        return p.is_file().then_some((p, Source::Custom));
     }
     let file = exe_name(name);
-    extra_dirs().into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
+    if let Some(p) = MANAGED_DIR.get().map(|d| d.join(&file)).filter(|p| p.is_file()) {
+        return Some((p, Source::Managed));
+    }
+    if let Ok(p) = which::which(name) {
+        return Some((p, Source::System));
+    }
+    extra_dirs().into_iter().map(|d| d.join(&file)).find(|p| p.is_file()).map(|p| (p, Source::System))
+}
+
+pub fn find(name: &str, configured: &str) -> Option<PathBuf> {
+    locate(name, configured).map(|(p, _)| p)
 }
 
 pub fn ytdlp(s: &Settings) -> Option<PathBuf> {
@@ -99,14 +136,28 @@ pub fn command(bin: &Path) -> tokio::process::Command {
 
 async fn version(bin: &Path, arg: &str) -> Option<String> {
     let out = tokio::time::timeout(
-        Duration::from_secs(15),
+        // The standalone yt-dlp unpacks itself on first run, which can be slow.
+        Duration::from_secs(30),
         command(bin).arg(arg).stdout(Stdio::piped()).stderr(Stdio::null()).output(),
     )
     .await
     .ok()?
     .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    text.lines().next().map(|l| l.trim().to_string())
+    let line = text.lines().next()?.trim().to_string();
+    // "ffmpeg version 9.1 Copyright ..." -> "9.1"; "deno 2.6.1 (stable, ...)" -> "2.6.1"
+    let short = match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+        // Some builds append a vendor: "9.1-https://www.martin-riedl.de".
+        ["ffmpeg", "version", v, ..] => v.split("-http").next().unwrap_or(v).to_string(),
+        ["deno", v, ..] => v.to_string(),
+        _ => line,
+    };
+    Some(short)
+}
+
+pub async fn version_of(name: &str, bin: &Path) -> Option<String> {
+    let arg = if name == "ffmpeg" { "-version" } else { "--version" };
+    version(bin, arg).await
 }
 
 #[derive(Serialize, Clone)]
@@ -117,6 +168,15 @@ pub struct ToolInfo {
     pub version: Option<String>,
     pub required: bool,
     pub purpose: String,
+    /// "custom", "managed" or "system"; None when not found.
+    pub source: Option<Source>,
+    /// The app can download this tool on this OS.
+    pub can_manage: bool,
+    /// The app has its own copy (even if a custom path is used instead).
+    pub managed: bool,
+    pub update_available: bool,
+    pub checked_at: Option<u64>,
+    pub installing: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -125,30 +185,32 @@ pub struct ToolStatus {
     pub tools: Vec<ToolInfo>,
 }
 
-pub async fn status(s: &Settings) -> ToolStatus {
-    let specs: [(&str, Option<PathBuf>, &str, bool, &str); 3] = [
-        ("yt-dlp", ytdlp(s), "--version", true, "Finds and downloads the video"),
-        ("ffmpeg", ffmpeg(s), "-version", true, "Joins video and audio, converts formats"),
-        (
-            "deno",
-            find("deno", ""),
-            "--version",
-            false,
-            "JavaScript runtime yt-dlp needs for YouTube",
-        ),
+pub async fn status(app: &AppHandle, s: &Settings) -> ToolStatus {
+    let specs: [(Tool, &str, bool, &str); 3] = [
+        (Tool::YtDlp, &s.ytdlp_path, true, "Finds and downloads the video"),
+        (Tool::Ffmpeg, &s.ffmpeg_path, true, "Joins video and audio, converts formats"),
+        (Tool::Deno, "", false, "JavaScript runtime yt-dlp needs for YouTube"),
     ];
     let mut tools = Vec::new();
-    for (name, path, arg, required, purpose) in specs {
-        let version = match &path {
-            Some(p) => version(p, arg).await,
+    for (tool, configured, required, purpose) in specs {
+        let found = locate(tool.name(), configured);
+        let entry = managed::entry(app, tool);
+        let version = match &found {
+            Some((p, _)) => version_of(tool.name(), p).await,
             None => None,
         };
         tools.push(ToolInfo {
-            name: name.into(),
-            path: path.map(|p| p.to_string_lossy().into_owned()),
+            name: tool.name().into(),
+            path: found.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
             version,
             required,
             purpose: purpose.into(),
+            source: found.map(|(_, s)| s),
+            can_manage: managed::supported(tool),
+            managed: entry.is_some(),
+            update_available: entry.as_ref().is_some_and(|e| e.update_available),
+            checked_at: entry.as_ref().map(|e| e.checked_at),
+            installing: managed::is_installing(tool),
         });
     }
     ToolStatus { tools }

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Globe, Link, LoaderCircle, MousePointerClick, Search, TriangleAlert } from "lucide-react";
 import { ProbeCard } from "../components/ProbeCard";
+import { ToolsSetup } from "../components/ToolsSetup";
 import { useApp } from "../store";
 
 export function DownloadView() {
@@ -28,6 +29,8 @@ export function DownloadView() {
           Paste the address of a page with a video, or of the stream itself (.m3u8, .mpd, .mp4).
         </p>
       </header>
+
+      <ToolsSetup />
 
       <form className="url-form" onSubmit={submit}>
         <label className="sr-only" htmlFor="url">Video or page address</label>
@@ -61,7 +64,7 @@ export function DownloadView() {
       {probe.error && (
         <div className="card empty">
           <TriangleAlert size={28} />
-          <p>{probe.error}</p>
+          <p className="pre-line">{probe.error}</p>
           <p className="muted small">
             Some sites only reveal the video while it plays. Open the page in the built-in browser, play the
             video, and click <b>Download this video</b> on it.

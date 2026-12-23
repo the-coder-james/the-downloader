@@ -6,6 +6,7 @@ import {
 import { api, errorText, type DetectedMedia } from "../lib/api";
 import { KIND_LABEL, fileName, host, timeAgo } from "../lib/format";
 import { useApp } from "../store";
+import { ToolsSetup } from "../components/ToolsSetup";
 
 export function BrowserView() {
   const browser = useApp((s) => s.browser);
@@ -84,6 +85,8 @@ export function BrowserView() {
           controls it and lists the media it finds.
         </p>
       </header>
+
+      <ToolsSetup />
 
       <form className="browser-bar" onSubmit={go}>
         <button type="button" className="icon" aria-label="Back" disabled={!browser.open} onClick={() => api.browserHistory("back")}>

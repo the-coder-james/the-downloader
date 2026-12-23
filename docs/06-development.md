@@ -7,7 +7,7 @@
 | Rust | [rustup](https://rustup.rs) stable (MSRV 1.85) | rustup + "Desktop development with C++" (MSVC) | rustup |
 | Node | 24 via nvm (`nvm use` reads `.nvmrc`); ≥ 22.12 works | same (nvm-windows or fnm) | same |
 | Webview | built in (macOS 14+) | WebView2 (built into Windows 11) | `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` |
-| Runtime tools | `brew install yt-dlp ffmpeg deno` | `winget install yt-dlp.yt-dlp Gyan.FFmpeg DenoLand.Deno` | `pipx install yt-dlp`, `apt install ffmpeg`, Deno from deno.land |
+| Runtime tools | None needed: the app offers to download them on first run. Own installs also work (`brew install yt-dlp ffmpeg deno`) | same (`winget install yt-dlp.yt-dlp Gyan.FFmpeg DenoLand.Deno`) | same (`pipx install yt-dlp`, distro ffmpeg) |
 
 Use rustup's toolchain. A Homebrew `rust` formula can shadow it on `PATH`, so put `~/.cargo/bin` first if `rustc --version` fails.
 
@@ -21,7 +21,8 @@ npm run dev             # UI only, in a normal browser, with sample data
 npm run typecheck       # TypeScript
 npm run build           # type-check + production UI build into dist/
 npm run test:rust       # cargo test
-cd src-tauri && cargo clippy --all-targets
+cd src-tauri && cargo clippy --all-targets -- -D warnings
+cd src-tauri && cargo test -- --ignored real_tool_downloads --nocapture   # real tool downloads (network)
 npm run tauri build     # installers for this OS, in src-tauri/target/release/bundle/
 ```
 
@@ -34,6 +35,7 @@ npm run tauri build     # installers for this OS, in src-tauri/target/release/bu
 - `?view=browser&pick=1`: the "Download this video" dialog
 - `?view=queue`: downloads in several states
 - `?view=settings`
+- `?setup=1`: first run, with yt-dlp and ffmpeg missing
 
 The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent, so it never ships.
 
@@ -41,7 +43,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 
 - The main window and the browser window both open Web Inspector in debug builds (right-click → Inspect).
 - In the browser window's console, `window.__tdlInstalled === true` confirms the detector ran in that frame.
-- Rust panics and `eprintln!` go to the terminal running `npm run tauri dev`.
+- Logs go to the terminal running `npm run tauri dev` and to the log file (Settings → Help → Open log folder).
 - Settings and filter lists: see "Data on disk" in [02-architecture.md](02-architecture.md#data-on-disk).
 
 ## Project layout
@@ -84,17 +86,40 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection |
+| `errors.rs` | Advice for 11 real yt-dlp error lines; unknown errors pass through |
+| `state.rs` | Slot limiter: raising and lowering the limit while jobs wait |
+| `managed.rs` | Checksum parsing, checksum location, asset table for every OS/CPU, zip and tar.xz extraction (incl. path traversal); `real_tool_downloads` (ignored) runs the live sources |
+
+## CI and releases
+
+- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows.
+- `.github/workflows/release.yml`: on a `v*` tag, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), and attaches them to a **draft** GitHub release.
+
+To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then `git tag v0.2.0 && git push --tags`, check the draft and publish it.
+
+### Signing
+
+- **macOS**: add the repository secrets `APPLE_CERTIFICATE` (base64 of the Developer ID Application `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`. The workflow signs and notarizes when they exist, and builds unsigned otherwise.
+- **Windows**: not wired yet. Options: Azure Trusted Signing (add `bundle.windows.signCommand` using `trusted-signing-cli`), or an OV/EV certificate (`bundle.windows.certificateThumbprint` on a runner holding the certificate). See the Tauri "Windows code signing" guide.
 
 ## Manual test checklist
 
 Run on each OS before a release. Public test media: `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (HLS) and `https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4` (MP4).
+
+**First run and tools**
+- [ ] With no yt-dlp/ffmpeg on the machine (or a fresh user account): the "Get the download tools" card shows → Download tools → progress for each → the card disappears → a link download works.
+- [ ] Settings → Tools shows "Installed by the app" and versions; "Check for updates" says up to date; "Remove app copy" then "Install" works.
+- [ ] Settings → Help → Copy diagnostics → paste: versions present, no URLs or paths. "Open log folder" opens it.
 
 **Link mode**
 - [ ] Paste the MP4 URL → formats shown → Download → file in the folder, "Open" plays it.
 - [ ] Paste the HLS URL → several qualities → 480p → progress shows percent and speed → done.
 - [ ] Paste a YouTube or Vimeo page (with Deno installed) → title and thumbnail → "Audio only" gives an MP3.
 - [ ] A nonsense URL → readable error and "Open in the browser".
-- [ ] Cancel a running download → status Cancelled; Retry works.
+- [ ] Cancel a running download → status Cancelled; Retry restarts it with the same quality.
+- [ ] Quit and reopen the app → finished downloads are still listed; one that was running shows "Stopped when the app closed" with Retry.
+- [ ] A finished download → Open plays it; Show in folder selects it; the bin icon removes it from the list (the file stays).
+- [ ] Change "Downloads at the same time" from 1 to 3 with jobs queued → waiting jobs start at once.
 
 **Browser**
 - [ ] "Open browser" → home page loads in its own window; back/forward/reload work from the panel.

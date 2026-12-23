@@ -32,6 +32,8 @@ pub struct Settings {
     pub max_concurrent: u32,
     pub home_page: String,
     pub show_overlay: bool,
+    /// Check the app's own yt-dlp weekly and update it when a new release is out.
+    pub auto_update_tools: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +53,7 @@ impl Default for Settings {
             max_concurrent: 3,
             home_page: "https://duckduckgo.com/".into(),
             show_overlay: true,
+            auto_update_tools: true,
         }
     }
 }

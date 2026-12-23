@@ -31,19 +31,22 @@ gantt
 
 **Not yet verified by hand:** clicking through the app's windows (link download, browser detection, the pick dialog) on any OS. Only the parts were tested: unit and socket tests, yt-dlp's real output, app start-up, and blocking with the real lists. See the manual checklist in [06-development.md](06-development.md#manual-test-checklist).
 
-## Phase 1: ship-ready MVP (≈ 4 weeks)
+## Phase 1: ship-ready MVP (≈ 4 weeks), in progress
 
-| Work | Done when |
-|---|---|
-| Manual test pass on macOS 14+, Windows 11, Ubuntu 24.04 using the checklist; fix what breaks | Checklist green on all three |
-| **Managed tools**: download yt-dlp (standalone binary), ffmpeg and deno on first run, check SHA-256, store them in the app data folder; "Update yt-dlp" button and a weekly automatic `yt-dlp -U` | A fresh machine with no tools downloads a video within 2 minutes of first launch |
-| Saved download history (SQLite via `rusqlite`, or JSON) with re-download | History survives a restart |
-| Friendlier errors: map common yt-dlp errors (403, 404, geo-block, sign-in required, unsupported URL) to plain advice | Top 10 errors have specific messages |
-| Logs: rotating log file, "Copy diagnostics" button (tool versions, OS, last error, no URLs unless the user agrees) | Support can reproduce from a report |
-| Concurrency change without restart (resizable semaphore) | Setting applies immediately |
-| CI: GitHub Actions with `tauri-action` building a universal macOS app, Windows MSI/NSIS, Linux AppImage/deb | Every tag produces installers |
-| Code signing: Apple Developer ID + notarization; Windows Authenticode (Azure Trusted Signing or an OV certificate) | No Gatekeeper/SmartScreen block on install |
-| Accessibility pass (keyboard-only use, screen reader labels, contrast) | No blocking issue in an audit |
+Status as of 2026-12-23, on branch `phase-1`:
+
+| Work | Status | Done when |
+|---|---|---|
+| **Managed tools**: download yt-dlp, ffmpeg (+ ffprobe) and Deno from their official releases, check each SHA-256 against the published checksum, install into `<app data>/bin`; first-run "Get the tools" card; Install / Update / Remove in Settings; weekly automatic yt-dlp update | ✅ Built. Real download, verify, extract and run tested on macOS arm64 (`cargo test -- --ignored real_tool_downloads`) | A fresh machine with no tools downloads a video within 2 minutes of first launch |
+| Saved download history (JSON, 500 entries) with exact retry (same format and referer) and Remove | ✅ Built | History survives a restart |
+| Friendlier errors: 16 yt-dlp error families mapped to advice; the original text stays under "What yt-dlp said" | ✅ Built | Top 10 errors have specific messages |
+| Logs (rotating, 3 × 2 MB) and "Copy diagnostics" (versions, settings, recent errors with URLs and paths removed); "Open log folder" | ✅ Built | Support can reproduce from a report |
+| Concurrency change without restart (resizable slot limiter) | ✅ Built and tested | Setting applies immediately |
+| CI: checks on macOS, Windows and Ubuntu; installers on version tags (`tauri-action` v1, universal macOS, Windows MSI/NSIS, Linux AppImage/deb/rpm) | ✅ Workflows written, **not yet run** (no GitHub remote) | Every tag produces installers |
+| Bug fix: "Open" and "Show in folder" were refused by the opener plugin's path scope; now done in Rust from the job's own file path | ✅ Fixed | |
+| Manual test pass on macOS 14+, Windows 11, Ubuntu 24.04 using the checklist; fix what breaks | ⏳ To do: needs someone clicking through the app | Checklist green on all three |
+| Code signing: Apple Developer ID + notarization (workflow ready for the secrets); Windows Authenticode (Azure Trusted Signing or an OV certificate) | ⏳ Waiting for certificates | No Gatekeeper/SmartScreen block on install |
+| Accessibility pass (keyboard-only use, screen reader labels, contrast) | ⏳ To do | No blocking issue in an audit |
 
 ## Phase 2: browser experience (≈ 3 weeks)
 
@@ -107,4 +110,4 @@ Also: uBlock-style scriptlets (`injected_script` from adblock-rust, with the uBO
 1. **Name**: the brief says "the-downloadeder"; the folder and prototype use "The Downloader" (`dev.thedownloader.desktop`). Pick one before signing certificates are requested, because the bundle id is hard to change later.
 2. **Distribution**: direct download only, or also stores (Mac App Store, Microsoft Store)? Stores restrict downloader apps and the bundled tools.
 3. **Licence** for the app's own code (MIT, GPL…)? This affects which ffmpeg build and filter lists can be bundled.
-4. **Bundling**: ship yt-dlp/ffmpeg/deno inside the installer (larger, works offline) or fetch them on first run (smaller, always current)? The roadmap assumes first-run fetch.
+4. **Bundling**: ship yt-dlp/ffmpeg/deno inside the installer (larger, works offline) or fetch them on first run (smaller, always current)? Phase 1 implements first-run fetch (ADR-0007); bundling could be added for an "offline installer".

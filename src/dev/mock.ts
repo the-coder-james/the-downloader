@@ -2,7 +2,7 @@
 // no Tauri), answer the backend commands with sample data so every screen can
 // be looked at and styled. Never included in the Tauri app.
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { BlockerStatus, DetectedMedia, JobInfo, ProbeResult, Settings } from "../lib/api";
+import type { BlockerStatus, DetectedMedia, JobInfo, ProbeResult, Settings, ToolInfo } from "../lib/api";
 
 const now = Date.now();
 const settings: Settings = {
@@ -20,6 +20,7 @@ const settings: Settings = {
   maxConcurrent: 3,
   homePage: "https://duckduckgo.com/",
   showOverlay: true,
+  autoUpdateTools: true,
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -30,10 +31,10 @@ const detected: DetectedMedia[] = [
 ];
 
 const jobs: JobInfo[] = [
-  { id: "j1", url: page, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null },
-  { id: "j2", url: "https://example.org/talk", title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null },
-  { id: "j3", url: "https://example.org/clip", title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 },
-  { id: "j4", url: "https://example.org/private", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "HTTP Error 403: Forbidden. Sign in in the built-in browser and try again.", createdAt: now - 200_000, finishedAt: now - 190_000 },
+  { id: "j1", url: page, referer: null, formatId: "hls-1080", formatNeedsAudio: false, errorDetail: null, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null },
+  { id: "j2", url: "https://example.org/talk", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null },
+  { id: "j3", url: "https://example.org/clip", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 },
+  { id: "j4", url: "https://example.org/private", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: "[generic] private: Unable to download webpage: HTTP Error 403: Forbidden", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "The site refused the download (403). The link may have expired or may need a sign-in: open the page again, play the video, and retry.", createdAt: now - 200_000, finishedAt: now - 190_000 },
 ];
 
 const probe: ProbeResult = {
@@ -57,6 +58,13 @@ const blocker: BlockerStatus = {
   recent: [],
 };
 
+const setupMode = new URLSearchParams(location.search).has("setup");
+const tools: ToolInfo[] = [
+  { name: "yt-dlp", path: setupMode ? null : "/Users/you/Library/Application Support/dev.thedownloader.desktop/bin/yt-dlp", version: setupMode ? null : "2026.12.12", required: true, purpose: "Finds and downloads the video", source: setupMode ? null : "managed", canManage: true, managed: !setupMode, updateAvailable: false, checkedAt: now - 86_400_000, installing: false },
+  { name: "ffmpeg", path: setupMode ? null : "/opt/homebrew/bin/ffmpeg", version: setupMode ? null : "8.1.1", required: true, purpose: "Joins video and audio, converts formats", source: setupMode ? null : "system", canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
+  { name: "deno", path: null, version: null, required: false, purpose: "JavaScript runtime yt-dlp needs for YouTube", source: null, canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
+];
+
 export function installMock() {
   // Let the real event API register listeners without a backend.
   (window as unknown as { __TAURI_EVENT_PLUGIN_INTERNALS__: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
@@ -66,11 +74,15 @@ export function installMock() {
     switch (cmd) {
       case "get_settings": return settings;
       case "save_settings": return (args as { settings: Settings }).settings;
-      case "tool_status": return { tools: [
-        { name: "yt-dlp", path: "/opt/homebrew/bin/yt-dlp", version: "2026.12.01", required: true, purpose: "Finds and downloads the video" },
-        { name: "ffmpeg", path: "/opt/homebrew/bin/ffmpeg", version: "ffmpeg version 8.1.1", required: true, purpose: "Joins video and audio, converts formats" },
-        { name: "deno", path: null, version: null, required: false, purpose: "JavaScript runtime yt-dlp needs for YouTube" },
-      ] };
+      case "tool_status": return { tools };
+      case "install_tool": {
+        await new Promise((r) => setTimeout(r, 1200));
+        const t = tools.find((x) => x.name === (args as { name: string }).name)!;
+        Object.assign(t, { path: `/app/bin/${t.name}`, version: "latest", source: "managed", managed: true });
+        return t.version;
+      }
+      case "check_tool_updates": return [];
+      case "diagnostics": return { text: "The Downloader 0.1.0 (preview)" };
       case "list_jobs": return jobs;
       case "list_detected": return detected;
       case "blocker_status": return blocker;

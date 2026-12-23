@@ -10,27 +10,29 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | Core language | Rust | 2021 edition, MSRV 1.85, built with 1.100 | Tauri's language; safe concurrency for jobs and the proxy |
 | Async runtime | tokio | 1.x | Process spawning, proxy sockets, timers (already inside Tauri) |
 | Ad and malware engine | **adblock-rust** (`adblock` crate) | 0.14, without `single-thread`, so the engine is `Send + Sync` | Brave's engine: reads EasyList/uBO syntax, network and cosmetic rules, and can later export Apple content-blocking rules |
-| HTTP client (filter lists) | reqwest | 0.12, rustls | Pure-Rust TLS, no OpenSSL to ship |
+| HTTP client (filter lists, tools) | reqwest | 0.12, rustls | Pure-Rust TLS, no OpenSSL to ship |
+| Checksums and archives | sha2 0.11, zip 9 (zlib-rs inflate only), tar 0.4, xz2 0.1 (static liblzma) | | Verify and unpack downloaded tools with no system libraries |
+| Logging | tauri-plugin-log 2.10 + log | | Rotating log file in the OS log folder |
 | Binary discovery | which | 8 | Finds tools on `PATH` |
 | UI framework | React | 19.3 | Mature, widely known; enough for four screens and a dialog |
 | UI state | zustand | 5.1 | Tiny store that also works outside React (event listeners) |
 | Icons | lucide-react | 1.96 | Consistent, tree-shaken SVG icons |
 | Build | Vite | 8.4 (Rolldown/Oxc) | Fast dev server; Tauri's documented setup |
 | Types | TypeScript | 7.1 (native compiler) | Strict mode, catches API drift between Rust and TS |
-| Tauri plugins | dialog 2.9, opener 2.7 | | Folder picker; "Show in folder" and "Open" |
+| Tauri plugins | dialog 2.9, opener 2.7, log 2.10 | | Folder picker; "Show in folder" and "Open" (called from Rust); logs |
 | Node | 24 LTS (`.nvmrc`) | Needs ≥ 22.12 for Vite 8 | Only used to build the UI |
 
 ## External tools (runtime)
 
-| Tool | Required? | Install today | Plan |
-|---|---|---|---|
-| **yt-dlp** | Yes | `brew install yt-dlp` · `winget install yt-dlp.yt-dlp` · `pipx install yt-dlp` | Phase 1: download the official standalone binary on first run into the app data folder, verify its checksum, and keep it updated with `yt-dlp -U` (no app release needed) |
-| **ffmpeg** | Yes (merging, audio conversion) | `brew install ffmpeg` · `winget install Gyan.FFmpeg` · distro package | Phase 1: ship an LGPL build as a Tauri sidecar, or download on first run |
-| **Deno** | Recommended (YouTube) | `brew install deno` · `winget install DenoLand.Deno` | Phase 1: same managed download as yt-dlp |
-| N_m3u8DL-RE | Optional | | Phase 3: second engine for difficult manifests |
-| aria2c | Optional | | Phase 3: faster large single files |
+| Tool | Required? | How the app gets it (ADR-0007) |
+|---|---|---|
+| **yt-dlp** | Yes | Official standalone binary from the yt-dlp GitHub release, checked against `SHA2-256SUMS`; updated weekly |
+| **ffmpeg + ffprobe** | Yes (merging, audio conversion) | Windows/Linux: yt-dlp's FFmpeg-Builds (GPL), checked against `checksums.sha256`. macOS: Martin Riedl's release builds, checked against each file's `.sha256` |
+| **Deno** | Recommended (YouTube) | Official Deno GitHub release, checked against `.sha256sum` |
+| N_m3u8DL-RE | Optional | Phase 3: second engine for difficult manifests |
+| aria2c | Optional | Phase 3: faster large single files |
 
-The app finds them in this order: path set in Settings → `PATH` → known folders (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.deno/bin`, scoop shims, WinGet links). Child processes get the same extended `PATH`, so yt-dlp finds ffmpeg and deno even when the app starts from Finder.
+People can still use their own installs (`brew`, `winget`, `pipx`, distro packages) or set a custom path. The app finds tools in this order: path set in Settings → the app's own copy in `<app data>/bin` → `PATH` → known folders (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.deno/bin`, scoop shims, WinGet links). Child processes get the app's folder first on `PATH`, so yt-dlp finds the app's ffprobe and Deno even when the app starts from Finder.
 
 ## Filter lists
 
@@ -49,7 +51,9 @@ All six URLs were checked live while writing this. Lists are fetched on first st
 
 | Tool | Use |
 |---|---|
-| `cargo test` | 22 unit and socket-level tests (classification, progress parsing, probe parsing, argument safety, blocker rules, proxy tunnelling and refusals) |
+| `cargo test` | 31 unit and socket-level tests (classification, progress parsing, probe parsing, argument safety, blocker rules, proxy tunnelling and refusals, error advice, slot limiter, checksums, archive extraction) |
+| `cargo test -- --ignored real_tool_downloads` | Downloads, verifies, unpacks and runs the real tools for this machine (network, ~200 MB) |
+| GitHub Actions | `ci.yml` (checks on three OSes), `release.yml` (installers on `v*` tags) |
 | `cargo clippy --all-targets` | Lints (currently clean) |
 | `npm run typecheck` | TypeScript strict check |
 | `npm run dev` in a browser | UI preview with sample data (`src/dev/mock.ts`, never in the app bundle) |

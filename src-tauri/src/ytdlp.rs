@@ -210,7 +210,7 @@ fn base_args() -> Vec<String> {
 pub async fn probe(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, String> {
     let url = detect::clean_url(&req.url).ok_or("Enter a web address that starts with http:// or https://")?;
     let settings = app.state::<AppState>().settings();
-    let bin = tools::ytdlp(&settings).ok_or("yt-dlp was not found. Install it or set its path in Settings.")?;
+    let bin = tools::ytdlp(&settings).ok_or("yt-dlp was not found. Install it from Settings → Tools, or set its path there.")?;
     let (cookie_args, _guard) = cookies::args(app, &settings).await;
 
     let mut args = base_args();
@@ -236,10 +236,8 @@ pub async fn probe(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, St
             .find(|l| l.starts_with("ERROR:"))
             .or_else(|| err.lines().rev().find(|l| !l.trim().is_empty()))
             .unwrap_or("yt-dlp could not read this address")
-            .trim_start_matches("ERROR:")
-            .trim()
             .to_string();
-        return Err(line);
+        return Err(crate::errors::describe(&line));
     }
     let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("Unexpected yt-dlp output: {e}"))?;
     parse_probe(&json, url.as_str(), req.referer)

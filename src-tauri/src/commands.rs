@@ -4,16 +4,17 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
-use tokio::sync::oneshot;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::blocker::BlockerStatus;
 use crate::detect::{self, DetectedMedia, MediaReport};
 use crate::jobs::{self, DownloadRequest, JobInfo};
+use crate::managed::{self, Tool};
 use crate::settings::{self, Settings};
-use crate::state::{AppState, Job};
+use crate::state::AppState;
 use crate::tools::{self, ToolStatus};
 use crate::ytdlp::{self, ProbeRequest, ProbeResult};
-use crate::browser;
+use crate::{browser, history};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -29,14 +30,42 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
     settings.sanitize();
     settings::save(&app, &settings)?;
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
+    state.slots.set_limit(settings.max_concurrent as usize);
     *state.settings.write().unwrap() = settings.clone();
     Ok(settings)
 }
 
 #[tauri::command]
-pub async fn tool_status(state: State<'_, AppState>) -> CmdResult<ToolStatus> {
+pub async fn tool_status(app: AppHandle, state: State<'_, AppState>) -> CmdResult<ToolStatus> {
     let s = state.settings();
-    Ok(tools::status(&s).await)
+    Ok(tools::status(&app, &s).await)
+}
+
+fn tool(name: &str) -> CmdResult<Tool> {
+    Tool::from_name(name).ok_or_else(|| format!("Unknown tool {name}"))
+}
+
+/// Downloads, verifies and installs a tool. Returns its version.
+#[tauri::command]
+pub async fn install_tool(app: AppHandle, name: String) -> CmdResult<Option<String>> {
+    managed::install(&app, tool(&name)?).await
+}
+
+/// Checks the app's own copies for updates. Returns the names with one.
+#[tauri::command]
+pub async fn check_tool_updates(app: AppHandle) -> CmdResult<Vec<String>> {
+    let mut found = Vec::new();
+    for t in Tool::ALL {
+        if managed::entry(&app, t).is_some() && managed::check_update(&app, t).await? {
+            found.push(t.name().to_string());
+        }
+    }
+    Ok(found)
+}
+
+#[tauri::command]
+pub fn remove_tool(app: AppHandle, name: String) -> CmdResult<()> {
+    managed::remove(&app, tool(&name)?)
 }
 
 // ---------- probing & downloading ----------
@@ -47,22 +76,62 @@ pub async fn probe(app: AppHandle, request: ProbeRequest) -> CmdResult<ProbeResu
 }
 
 #[tauri::command]
-pub fn start_download(app: AppHandle, state: State<'_, AppState>, request: DownloadRequest) -> CmdResult<JobInfo> {
-    let url = detect::clean_url(&request.url).ok_or("Only http:// and https:// addresses can be downloaded")?;
-    let mut request = request;
-    request.url = url.to_string();
-    request.referer = request.referer.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
-    request.title = request.title.map(|t| t.chars().take(300).collect());
-    request.thumbnail = request.thumbnail.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
+pub fn start_download(app: AppHandle, request: DownloadRequest) -> CmdResult<JobInfo> {
+    jobs::start(&app, request)
+}
 
-    let quality = request.quality.clone().unwrap_or_else(|| state.settings().default_quality);
-    let id = uuid::Uuid::new_v4().to_string();
-    let info = JobInfo::new(&id, &request, &quality);
-    let (tx, rx) = oneshot::channel();
-    state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx) });
-    jobs::emit(&app, &info);
-    tauri::async_runtime::spawn(jobs::run(app.clone(), id, request, rx));
+/// Starts the same download again (same format and referer) and drops the old entry.
+#[tauri::command]
+pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<JobInfo> {
+    let request = {
+        let jobs = state.jobs.lock().unwrap();
+        let job = jobs.get(&id).ok_or("No such download")?;
+        if !job.info.is_finished() {
+            return Err("This download is still running".into());
+        }
+        job.info.request()
+    };
+    let info = jobs::start(&app, request)?;
+    state.jobs.lock().unwrap().remove(&id);
+    history::save(&app);
     Ok(info)
+}
+
+#[tauri::command]
+pub fn remove_job(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    {
+        let mut jobs = state.jobs.lock().unwrap();
+        if jobs.get(&id).is_some_and(|j| !j.info.is_finished()) {
+            return Err("Cancel the download first".into());
+        }
+        jobs.remove(&id);
+    }
+    history::save(&app);
+    Ok(())
+}
+
+/// The saved file of a finished job. Paths come from the job itself, never
+/// from the UI, so these commands can only open files the app downloaded.
+fn job_file(state: &AppState, id: &str) -> CmdResult<std::path::PathBuf> {
+    let jobs = state.jobs.lock().unwrap();
+    let path = jobs.get(id).and_then(|j| j.info.file_path.clone()).ok_or("This download has no file")?;
+    let path = std::path::PathBuf::from(path);
+    if !path.is_file() {
+        return Err("The file is no longer there. It may have been moved or deleted.".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn open_file(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let path = job_file(&state, &id)?;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal_file(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let path = job_file(&state, &id)?;
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -83,8 +152,117 @@ pub fn list_jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
 }
 
 #[tauri::command]
-pub fn clear_finished(state: State<'_, AppState>) {
+pub fn clear_finished(app: AppHandle, state: State<'_, AppState>) {
     state.jobs.lock().unwrap().retain(|_, j| !j.info.is_finished());
+    history::save(&app);
+}
+
+// ---------- diagnostics ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    /// Plain text to paste into a bug report. Contains no URLs or file names.
+    pub text: String,
+}
+
+#[tauri::command]
+pub async fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Diagnostics> {
+    let s = state.settings();
+    let tools = tools::status(&app, &s).await;
+    let blocker = state.blocker.status();
+    let (total, failed, running) = {
+        let jobs = state.jobs.lock().unwrap();
+        let failed = jobs.values().filter(|j| j.info.status == jobs::JobStatus::Error).count();
+        let running = jobs.values().filter(|j| !j.info.is_finished()).count();
+        (jobs.len(), failed, running)
+    };
+    let recent_errors: Vec<String> = {
+        let jobs = state.jobs.lock().unwrap();
+        let mut errs: Vec<&JobInfo> = jobs.values().map(|j| &j.info).filter(|j| j.status == jobs::JobStatus::Error).collect();
+        errs.sort_by_key(|j| std::cmp::Reverse(j.created_at));
+        errs.iter()
+            .take(5)
+            .map(|j| redact(j.error_detail.as_deref().or(j.error.as_deref()).unwrap_or("")))
+            .collect()
+    };
+
+    let mut t = String::new();
+    t.push_str(&format!("The Downloader {}\n", app.package_info().version));
+    t.push_str(&format!("OS: {} {} ({})\n", std::env::consts::OS, std::env::consts::ARCH, os_version()));
+    for tool in &tools.tools {
+        t.push_str(&format!(
+            "{}: {} [{}]{}\n",
+            tool.name,
+            tool.version.as_deref().unwrap_or("not found"),
+            tool.source.map(|s| format!("{s:?}").to_lowercase()).unwrap_or_else(|| "-".into()),
+            if tool.update_available { " update available" } else { "" }
+        ));
+    }
+    t.push_str(&format!(
+        "Settings: quality={} container={} audio={} cookies={} parallel={} ads={} malware={} popups={} overlay={}\n",
+        s.default_quality, s.container, s.audio_format, s.cookie_source, s.max_concurrent,
+        s.block_ads, s.block_malware, s.block_popups, s.show_overlay
+    ));
+    t.push_str(&format!(
+        "Shield: ready={} lists={}/{} blocked ads={} threats={}\n",
+        blocker.ready,
+        blocker.lists.iter().filter(|l| l.downloaded).count(),
+        blocker.lists.len(),
+        blocker.blocked_ads,
+        blocker.blocked_malware
+    ));
+    t.push_str(&format!("Downloads: {total} in list, {running} running, {failed} failed\n"));
+    if !recent_errors.is_empty() {
+        t.push_str("Recent errors:\n");
+        for e in recent_errors {
+            t.push_str(&format!("  - {e}\n"));
+        }
+    }
+    Ok(Diagnostics { text: t })
+}
+
+/// Best-effort OS version without another plugin.
+fn os_version() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sw_vers").arg("-productVersion").output() {
+            return format!("macOS {}", String::from_utf8_lossy(&out.stdout).trim());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = std::fs::read_to_string("/etc/os-release") {
+            if let Some(line) = text.lines().find(|l| l.starts_with("PRETTY_NAME=")) {
+                return line.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_string();
+            }
+        }
+    }
+    "unknown version".into()
+}
+
+/// Removes URLs and file paths from an error line.
+pub fn redact(text: &str) -> String {
+    text.split_whitespace()
+        .map(|w| {
+            let lower = w.to_ascii_lowercase();
+            if lower.contains("://") {
+                "<url>"
+            } else if w.starts_with('/') || w.contains(":\\") || w.starts_with("~/") {
+                "<path>"
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tauri::command]
+pub fn open_logs(app: AppHandle) -> CmdResult<()> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 // ---------- built-in browser ----------

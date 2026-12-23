@@ -4,27 +4,12 @@ import { CircleCheck, CircleX, FolderOpen, LoaderCircle, RefreshCw } from "lucid
 import { api, errorText, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useApp } from "../store";
-
-/** yt-dlp versions are dates (2026.03.17). Sites change often, so old ones break. */
-function ytdlpAgeDays(version: string | null): number | null {
-  const m = version?.match(/^(\d{4})\.(\d{2})\.(\d{2})/);
-  if (!m) return null;
-  const built = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
-  return Math.floor((Date.now() - built) / 86_400_000);
-}
-
-const INSTALL_HINT: Record<string, string> = {
-  "yt-dlp": "macOS: brew install yt-dlp · Windows: winget install yt-dlp.yt-dlp · Linux: pipx install yt-dlp",
-  ffmpeg: "macOS: brew install ffmpeg · Windows: winget install Gyan.FFmpeg · Linux: your package manager",
-  deno: "macOS: brew install deno · Windows: winget install DenoLand.Deno · Linux: curl -fsSL https://deno.land/install.sh | sh",
-};
+import { DiagnosticsSettings, ToolsSettings } from "../components/ToolsSettings";
 
 export function SettingsView() {
   const saved = useApp((s) => s.settings);
-  const tools = useApp((s) => s.tools);
   const blocker = useApp((s) => s.blocker);
   const saveSettings = useApp((s) => s.saveSettings);
-  const refreshTools = useApp((s) => s.refreshTools);
   const notify = useApp((s) => s.notify);
   const [draft, setDraft] = useState<Settings | null>(saved);
   const [allowText, setAllowText] = useState(saved?.adAllowlist.join("\n") ?? "");
@@ -114,10 +99,7 @@ export function SettingsView() {
         </div>
         <div className="setting">
           <label htmlFor="mc">Downloads at the same time</label>
-          <div>
-            <input id="mc" type="number" min={1} max={8} value={draft.maxConcurrent} onChange={(e) => set("maxConcurrent", Number(e.target.value))} />
-            <p className="muted small">Takes effect after you restart the app.</p>
-          </div>
+          <input id="mc" type="number" min={1} max={8} value={draft.maxConcurrent} onChange={(e) => set("maxConcurrent", Number(e.target.value))} />
         </div>
       </section>
 
@@ -206,40 +188,9 @@ export function SettingsView() {
         </div>
       </section>
 
-      <section className="card settings">
-        <div className="card-head">
-          <h2>Tools</h2>
-          <button className="icon" aria-label="Check again" onClick={() => refreshTools()}><RefreshCw size={16} /></button>
-        </div>
-        {tools.map((t) => (
-          <div className="setting" key={t.name}>
-            <span className="label-like">{t.name}</span>
-            <div>
-              <p className={t.path ? "" : t.required ? "bad" : "muted"}>
-                {t.path ? <CircleCheck size={14} className="ok" /> : <CircleX size={14} />}{" "}
-                {t.path ? `${t.version ?? "found"} · ${t.path}` : t.required ? "Not found (required)" : "Not found (optional)"}
-              </p>
-              <p className="muted small">{t.purpose}</p>
-              {t.name === "yt-dlp" && (ytdlpAgeDays(t.version) ?? 0) > 60 && (
-                <p className="warn-text small">
-                  This yt-dlp is {ytdlpAgeDays(t.version)} days old. Sites change often; update it if downloads fail
-                  (brew upgrade yt-dlp, pipx upgrade yt-dlp, or yt-dlp -U).
-                </p>
-              )}
-              {!t.path && <p className="muted small code">{INSTALL_HINT[t.name]}</p>}
-              {t.name !== "deno" && (
-                <input
-                  type="text"
-                  aria-label={`Custom path to ${t.name}`}
-                  placeholder="Custom path (leave empty to find it automatically)"
-                  value={t.name === "yt-dlp" ? draft.ytdlpPath : draft.ffmpegPath}
-                  onChange={(e) => set(t.name === "yt-dlp" ? "ytdlpPath" : "ffmpegPath", e.target.value)}
-                />
-              )}
-            </div>
-          </div>
-        ))}
-      </section>
+      <ToolsSettings draft={draft} set={set} />
+
+      <DiagnosticsSettings />
 
       <p className="muted small legal">
         Download only videos you have the right to save. The Downloader does not remove DRM or other copy protection.

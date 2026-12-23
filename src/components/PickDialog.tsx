@@ -224,7 +224,7 @@ export function PickDialog() {
             {current && currentProbe?.error && (
               <div className="empty">
                 <TriangleAlert size={28} />
-                <p>{currentProbe.error}</p>
+                <p className="pre-line">{currentProbe.error}</p>
               </div>
             )}
             {current && currentProbe?.result && <ProbeCard result={currentProbe.result} onQueued={close} />}
