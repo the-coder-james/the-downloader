@@ -8,6 +8,16 @@ import { Segmented } from "./Segmented";
 import { PlaylistCard } from "./PlaylistCard";
 
 
+/** Downloads can start at most this far ahead (jobs.rs MAX_SCHEDULE_MS). */
+const MAX_SCHEDULE_MS = 30 * 24 * 3600 * 1000;
+
+/** A time as a datetime-local value ("2026-12-24T18:30"), in local time. */
+function localInputValue(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 interface Props {
   result: ProbeResult;
   onQueued?: () => void;
@@ -45,7 +55,14 @@ function VideoCard({ result, onQueued }: Props) {
         ? t("The end must come after the start")
         : null;
   const startMs = startAt ? new Date(startAt).getTime() : null;
-  const startError = startMs != null && (Number.isNaN(startMs) || startMs <= Date.now()) ? t("Choose a time in the future") : null;
+  const startError =
+    startMs == null
+      ? null
+      : Number.isNaN(startMs) || startMs <= Date.now()
+        ? t("Choose a time in the future")
+        : startMs > Date.now() + MAX_SCHEDULE_MS
+          ? t("Downloads can be scheduled at most 30 days ahead.")
+          : null;
 
   const manualSubs = result.subtitles.filter((track) => !track.auto);
   const autoSubs = result.subtitles.filter((track) => track.auto);
@@ -257,7 +274,7 @@ function VideoCard({ result, onQueued }: Props) {
               </div>
               <div className="opt-row">
                 <label className="opt-label" htmlFor="start-at">{t("Start at")}</label>
-                <input id="start-at" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+                <input id="start-at" type="datetime-local" max={localInputValue(Date.now() + MAX_SCHEDULE_MS)} value={startAt} onChange={(e) => setStartAt(e.target.value)} />
                 {startAt && <button className="link small" onClick={() => setStartAt("")}>{t("Now instead")}</button>}
               </div>
               {startError && <p className="small bad">{startError}</p>}

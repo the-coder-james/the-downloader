@@ -10,6 +10,7 @@ mod cookies;
 mod detect;
 mod doh;
 mod errors;
+mod files;
 mod history;
 mod jobs;
 mod managed;
@@ -72,6 +73,8 @@ pub fn run() {
             if let Some(dir) = managed::bin_dir(&handle) {
                 tools::init(dir);
             }
+            // Cookie files left by a crash or a forced quit.
+            cookies::sweep(&handle);
             let settings = settings::load(&handle);
             let settings_language = settings.language.clone();
             let filters_dir = app.path().app_data_dir()?.join("filters");
@@ -334,6 +337,8 @@ pub fn run() {
                     for pid in state.jobs.lock().unwrap().values().filter_map(|j| j.pid) {
                         tools::kill_tree(pid);
                     }
+                    // Then the cookie files of those downloads (their guards never drop).
+                    cookies::sweep(app);
                 }
             }
         });

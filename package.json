@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:rust": "cd src-tauri && cargo test",
     "a11y": "node scripts/a11y.mjs",
     "test:detector": "node scripts/detector.test.mjs",
@@ -32,12 +34,17 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "axe-core": "^4.14.1",
+    "jsdom": "^31.3.0",
     "puppeteer-core": "^26.3.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   }
 }

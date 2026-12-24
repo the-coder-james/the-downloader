@@ -49,6 +49,8 @@ const EXACT: Record<string, string> = {
   Saving: "保存中",
   Processing: "処理中",
   "Stopped when the app closed. Retry to start it again.": "アプリの終了時に停止しました。再試行すると再開します。",
+  "The download stopped because of an error in the app. Retry to start it again.":
+    "アプリ内のエラーでダウンロードが止まりました。再試行すると再開します。",
   "Video from the page": "ページの動画",
 
   // Tool descriptions (tools.rs)
@@ -74,6 +76,9 @@ const EXACT: Record<string, string> = {
   "The DNS provider could not answer for this site": "DNS プロバイダがこのサイトについて応答できませんでした",
   "The converted scriptlets look incomplete": "変換したスクリプトレットが不完全なようです",
   "The end of the part to keep must come after its start": "残す部分の終わりは始まりより後にしてください",
+  "The part to keep must be within the video": "残す部分は動画の範囲内にしてください",
+  "The start time has passed. Choose a later time, or start it now.": "開始時刻を過ぎています。もっと後の時刻を選ぶか、今すぐ開始してください。",
+  "Downloads can be scheduled at most 30 days ahead.": "ダウンロードを予約できるのは 30 日先までです。",
   "The file is no longer there. It may have been moved or deleted.": "ファイルが見つかりません。移動または削除された可能性があります。",
   "The release file is not on the project's own download page": "リリースファイルがプロジェクト公式のダウンロードページにありません",
   "The stream address returned something too large to be a playlist.": "ストリームのアドレスから返されたデータが大きすぎ、プレイリストではないようです。",
@@ -155,10 +160,15 @@ const PATTERNS: [RegExp, string][] = [
   [/^No published checksum for (\S+)$/, "$1 の公開チェックサムがありません"],
   [/^The latest N_m3u8DL-RE release has no (\S+) build$/, "N_m3u8DL-RE の最新リリースには $1 向けのビルドがありません"],
   [/^N_m3u8DL-RE crashed: ([\s\S]*)$/, "N_m3u8DL-RE がクラッシュしました: $1"],
+  [
+    /^This yt-dlp \((\S+)\) is too old: versions before (\S+) have a known security problem\. Update it in Settings → Tools\.$/,
+    "この yt-dlp（$1）は古すぎます。$2 より前のバージョンには既知のセキュリティ上の問題があります。設定 → ツール で更新してください。",
+  ],
 ];
 
 function one(part: string): string {
-  const exact = EXACT[part];
+  // Own entries only: a message such as "constructor" must not find Object's.
+  const exact = Object.prototype.hasOwnProperty.call(EXACT, part) ? EXACT[part] : undefined;
   if (exact) return exact;
   for (const [re, ja] of PATTERNS) {
     const m = part.match(re);

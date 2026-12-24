@@ -532,7 +532,7 @@
       function (e) {
         e.preventDefault();
         e.stopPropagation();
-        if (current) pick(current);
+        if (e.isTrusted && current) pick(current);
       },
       true
     );
@@ -677,7 +677,8 @@
   document.addEventListener(
     'keydown',
     function (e) {
-      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== 'KeyD') return;
+      // Real key presses only: a page can dispatch its own KeyboardEvents.
+      if (!e.isTrusted || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== 'KeyD') return;
       var v = largestVisibleVideo();
       if (v) {
         e.preventDefault();

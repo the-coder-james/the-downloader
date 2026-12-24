@@ -84,7 +84,19 @@ interface AppStore {
   toggleBookmark: (url: string, title: string) => Promise<void>;
   /** Shows a link on the Download view and asks yt-dlp about it. */
   downloadLink: (url: string) => void;
+  /** Adds or updates a job, unless a newer version of it is already known. */
+  upsertJob: (job: JobInfo) => void;
 }
+
+/** `jobs` with `job` in it, unless a newer revision of it is already there. */
+export function withJob(jobs: Record<string, JobInfo>, job: JobInfo): Record<string, JobInfo> {
+  const known = jobs[job.id];
+  if (known && (known.rev ?? 0) > (job.rev ?? 0)) return jobs;
+  return { ...jobs, [job.id]: job };
+}
+
+/** Set when a browser-state event arrives, so start-up doesn't replace it with an older answer. */
+let browserFromEvent = false;
 
 let toastId = 0;
 let initialized = false;
@@ -113,7 +125,8 @@ export const useApp = create<AppStore>((set, get) => ({
 
     await listen<JobInfo>("job-updated", (e) => {
       const prev = get().jobs[e.payload.id];
-      set((s) => ({ jobs: { ...s.jobs, [e.payload.id]: e.payload } }));
+      if (prev && (prev.rev ?? 0) > (e.payload.rev ?? 0)) return; // an older update arriving late
+      set((s) => ({ jobs: withJob(s.jobs, e.payload) }));
       if (prev && prev.status !== e.payload.status) {
         if (e.payload.status === "done") get().notify({ kind: "success", text: t("Downloaded: {title}", { title: e.payload.title }) });
         if (e.payload.status === "error") get().notify({ kind: "error", text: t("Failed: {title}", { title: e.payload.title }) });
@@ -125,6 +138,7 @@ export const useApp = create<AppStore>((set, get) => ({
     await listen<PickedVideo>("media-picked", (e) => set({ picked: e.payload }));
     await listen<BrowserSnapshot>("browser-state", (e) => {
       debugLog(`browser-state: ${e.payload.tabs.length} tab(s), active ${e.payload.active}`);
+      browserFromEvent = true;
       set({ browser: e.payload });
     });
     await listen("places-changed", () => void get().refreshPlaces());
@@ -166,27 +180,29 @@ export const useApp = create<AppStore>((set, get) => ({
       }
     });
 
-    try {
-      const [settings, jobs, detected, blocker, browser] = await Promise.all([
-        api.getSettings(),
-        api.listJobs(),
-        api.listDetected(),
-        api.blockerStatus(),
-        api.browserState(),
-      ]);
-      applyLanguage(settings);
-      set({
-        settings,
-        browser,
-        jobs: Object.fromEntries(jobs.map((j) => [j.id, j])),
-        detected,
-        blocker,
-        ready: true,
-      });
-    } catch (e) {
-      get().notify({ kind: "error", text: errorText(e) });
-      set({ ready: true });
-    }
+    // Each answer is used on its own: one failing call doesn't lose the rest.
+    // Events that arrived while waiting are newer than these lists, so they win.
+    const [settings, jobs, detected, blocker, browser] = await Promise.allSettled([
+      api.getSettings(),
+      api.listJobs(),
+      api.listDetected(),
+      api.blockerStatus(),
+      api.browserState(),
+    ]);
+    const failed = [settings, jobs, detected, blocker, browser].find((r) => r.status === "rejected");
+    if (failed?.status === "rejected") get().notify({ kind: "error", text: errorText(failed.reason) });
+    if (settings.status === "fulfilled") applyLanguage(settings.value);
+    set((s) => ({
+      settings: settings.status === "fulfilled" ? settings.value : s.settings,
+      blocker: blocker.status === "fulfilled" ? (s.blocker ?? blocker.value) : s.blocker,
+      browser: browser.status === "fulfilled" && !browserFromEvent ? browser.value : s.browser,
+      jobs: jobs.status === "fulfilled" ? jobs.value.reduce((all, j) => withJob(all, j), s.jobs) : s.jobs,
+      detected:
+        detected.status === "fulfilled"
+          ? [...detected.value.filter((d) => !s.detected.some((x) => x.id === d.id)), ...s.detected]
+          : s.detected,
+      ready: true,
+    }));
     void get().refreshTools();
     void get().refreshPlaces();
   },
@@ -295,6 +311,8 @@ export const useApp = create<AppStore>((set, get) => ({
     set({ view: "download", picked: null });
     void get().runProbe(url);
   },
+
+  upsertJob: (job) => set((s) => ({ jobs: withJob(s.jobs, job) })),
 }));
 
 /** "example.com/watch?v=…" for notifications: host and the start of the path. */

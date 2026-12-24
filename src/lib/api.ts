@@ -80,6 +80,8 @@ export interface ToolInfo {
   updateAvailable: boolean;
   checkedAt: number | null;
   installing: boolean;
+  /** Too old to be used (a yt-dlp with a known security problem). */
+  tooOld: boolean;
 }
 
 export interface ToolProgress {
@@ -156,6 +158,8 @@ export type JobStatus = "queued" | "downloading" | "processing" | "done" | "erro
 
 export interface JobInfo {
   id: string;
+  /** Goes up with every change; the store keeps the highest (updates can arrive out of order). */
+  rev: number;
   url: string;
   referer: string | null;
   formatId: string | null;

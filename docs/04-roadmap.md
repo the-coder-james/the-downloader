@@ -140,6 +140,29 @@ Original plan:
 - Scheduled downloads, bandwidth limit (`--limit-rate`), proxy setting for downloads.
 - Optional, opt-in crash reports (no URLs). Built as local-only reports instead.
 
+## Pre-release review (2026-12-24)
+
+A security audit and a QA review, with reports in `docs/reports-audits/` (not in git). Batch 1, on branch `review-fixes`:
+
+| Finding | Status |
+|---|---|
+| SEC-01 (High): a page could open the pick dialog with no click, bring the app forward and start yt-dlp probes in a loop | ✅ Fixed: real input only, one pick per tab every 2 s from the page on screen, focus only when the user is in that window, at most 3 probes at once, stale probe answers dropped |
+| CR-01/02 (High): N_m3u8DL-RE's progress bar crashed the download task (cut inside a 3-byte character); the job then stayed "Downloading" for good | ✅ Fixed, and a supervisor now marks any job whose task panics or ends early as failed (CR-16), so it can be retried or removed |
+| SEC-04: yt-dlp used at any version; the Homebrew one here (2026.03.17) has CVE-2026-50023 | ✅ Fixed: yt-dlp below 2026.06.09 is refused with a message; Settings → Tools warns. Checked in the real app with both versions |
+| SEC-07: titles could inject lines into the parsing of yt-dlp's output | ✅ Fixed: random marker per run, JSON values, saved paths checked; "Open" refuses network shares. Checked with a real download |
+| SEC-09: private files written with default permissions | ✅ Fixed: settings, history, bookmarks and the companion token are written `0600`, atomically |
+| SEC-11: a page title starting with `-` or `@` reached N_m3u8DL-RE | ✅ Fixed: stripped from names |
+| CR-03: changing the browser mode in a save hid other changes (scriptlets, clipboard) | ✅ Fixed |
+| CR-04: "Copy diagnostics" kept quoted paths (with the user name) | ✅ Fixed: one redactor for diagnostics and crash reports |
+| CR-05/06: concurrent saves could write an older download list last, or corrupt places.json and lose bookmarks | ✅ Fixed: snapshots under a lock, unique temporary files, unreadable files kept as `.bad`, the history cap keeps scheduled downloads |
+| CR-07/08/09/14/24: the UI could overwrite newer job states (stuck "queued"/"receiving"), Clear finished undid updates, start-up lost events, one failed call lost all start-up data | ✅ Fixed: job revisions, merge at start-up, `allSettled` |
+| CR-10: a download scheduled for the past or more than 30 days ahead started at once | ✅ Fixed: refused with a message, in the UI and in Rust |
+| CR-29: cookie files survived a quit or crash | ✅ Fixed: swept at start-up and on quit |
+| Found while checking: a trim shorter than the gap between keyframes gives an empty file marked "done" (yt-dlp cuts at keyframes) | ⏳ To decide: cut exactly (`--force-keyframes-at-cuts`, re-encodes, slower) or warn |
+| Batch 2: UI tests | ✅ Vitest 5.1 with jsdom and Testing Library (dev dependencies only, `npm audit` clean), 43 tests (QA plan T-20 to T-26), in CI. Rust: T-01 to T-04, T-07, T-08, T-09 (in part), T-12. Fixed on the way: "Clear finished" now clears only what was finished at the click (CR-08), `parseTime` refuses minutes or seconds over 59 (CR-22), lookups of Object's own names in translations (CR-21) |
+| Rust tests still open from the QA plan | ⏳ T-05/T-06 (history load), T-10/T-11 (the job state machine, needs a small extraction), T-13 (download slots), T-15 (tabs) |
+| Batch 3: SEC-02 (local network through the proxy), SEC-03 (GPG check of yt-dlp updates), SEC-06 (cookies per site), SEC-12 (CI hardening), SEC-16 (save/record from cross-origin iframes), the remaining Lows | ⏳ Need decisions |
+
 ## Risks
 
 | Risk | Likelihood | Impact | Mitigation |

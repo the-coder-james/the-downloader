@@ -152,17 +152,8 @@ fn random_token() -> String {
 }
 
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(&tmp, path)
+    // Created 0600 from the start: the token is never readable by others.
+    crate::files::write_private(path, text.as_bytes())
 }
 
 /// Starts the listener and writes companion.json. `handle` answers each

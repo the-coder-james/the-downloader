@@ -5,6 +5,7 @@ export const download = {
   "Use times like 1:30 or 1:02:03": "1:30 や 1:02:03 の形式で入力してください",
   "The end must come after the start": "終わりは始まりより後にしてください",
   "Choose a time in the future": "これから先の時刻を選んでください",
+  "Downloads can be scheduled at most 30 days ahead.": "ダウンロードを予約できるのは 30 日先までです。",
   "Added to downloads: {title}": "ダウンロードに追加しました: {title}",
   "Direct stream": "直接のストリーム",
   'Live: records until you press "Stop and save" in Downloads': "ライブ: ダウンロード画面で「停止して保存」を押すまで録画します",

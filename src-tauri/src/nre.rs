@@ -190,11 +190,26 @@ fn size(s: &str) -> Option<u64> {
     Some((n * mult) as u64)
 }
 
+/// The end of `text`, at most `max` bytes, starting on a character boundary.
+pub fn tail(text: &str, max: usize) -> &str {
+    let mut at = text.len().saturating_sub(max);
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    &text[at..]
+}
+
 /// The last progress reading in a piece of its console output, which redraws
 /// one line instead of printing new ones: "… 2/3 66.67% 14.61MB/43.82MB9.54MBps00:00:00".
 pub fn parse_progress(text: &str) -> Option<Progress> {
     let pct_at = text.rfind('%')?;
-    let start = text[..pct_at].rfind(|c: char| !(c.is_ascii_digit() || c == '.'))? + 1;
+    // Just after the last character that isn't part of the number (it can be
+    // a multi-byte character of the progress bar).
+    let start = text[..pct_at]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_ascii_digit() || *c == '.'))
+        .map(|(i, c)| i + c.len_utf8())?;
     let percent: f64 = text[start..pct_at].parse().ok()?;
     // Sizes come right after: "14.61MB/43.82MB".
     let after = text[pct_at + 1..].trim_start();
@@ -277,6 +292,21 @@ mod tests {
     }
 
     #[test]
+    fn never_cuts_inside_a_character() {
+        // The progress bar is made of "━" (3 bytes): every cut length must work.
+        let out = "Vid 1920x1080 | 6221 Kbps ━━━━━━━━━━━━ 2/3 66.67% 14.61MB/43.82MB9.54MBps00:00:00".repeat(40);
+        for max in 0..=out.len() + 3 {
+            let t = tail(&out, max);
+            assert!(t.len() <= max && out.ends_with(t));
+            let _ = parse_progress(t);
+        }
+        // A bar glued to the number, with no space before it.
+        let glued = parse_progress("━━━━━━100.00% 43.82MB/43.82MB").unwrap();
+        assert_eq!(glued.percent, 100.0);
+        assert_eq!(parse_progress("━━%"), None);
+    }
+
+    #[test]
     fn reads_progress_from_redraws() {
         let out = "Vid 1920x1080 | 6221 Kbps ━━━━ 1/3 33.33% -0.00Bps --:--:--Vid 1920x1080 | 6221 Kbps ━━━━ 2/3 66.67% 14.61MB/43.82MB9.54MBps00:00:00";
         let p = parse_progress(out).unwrap();
@@ -300,6 +330,16 @@ mod tests {
         assert!(s.contains(&"Referer: https://site.test/watch".to_string()));
         assert!(s.contains(&"Origin: https://site.test".to_string()));
         assert!(s.windows(2).any(|w| w[0] == "-M" && w[1] == "format=mp4"));
+
+        // A page title is never read as an option or a file of options.
+        for title in ["--key=00112233:44556677", "-k x", "@/etc/passwd", " --decryption-engine FFMPEG", ".@-x"] {
+            let stem = crate::blobsave::file_stem(title);
+            assert!(!stem.starts_with('-') && !stem.starts_with('@'), "{title} -> {stem}");
+            let a = args("https://cdn.test/m.m3u8", None, Path::new("/dl"), &stem, Path::new("/tmp/x"), None);
+            let s: Vec<String> = a.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+            let name = s.iter().position(|x| x == "--save-name").map(|i| &s[i + 1]).unwrap();
+            assert_eq!(name, &stem);
+        }
     }
 
     #[test]

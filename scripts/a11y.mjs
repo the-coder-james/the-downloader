@@ -35,6 +35,7 @@ const SCREENS = [
   ["settings", "/?view=settings"],
   ["settings (key saved)", "/?view=settings&sbkey=1"],
   ["settings (crash reports)", "/?view=settings&crashes=1"],
+  ["settings (yt-dlp too old)", "/?view=settings&oldytdlp=1"],
   ["error screen", "/?crash=1"],
   // Japanese
   ["ja: link (result)", "/?probe=1&more=1&lang=ja"],

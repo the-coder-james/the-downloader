@@ -114,6 +114,51 @@ pub fn ytdlp(s: &Settings) -> Option<PathBuf> {
     find("yt-dlp", &s.ytdlp_path)
 }
 
+/// The oldest yt-dlp the app runs. Earlier versions have known security
+/// problems in options the app uses: CVE-2026-50023 (subtitles, fixed in
+/// 2026.06.09). Raise this when a new advisory affects the app's options.
+pub const YTDLP_MIN: &str = "2026.06.09";
+
+/// "2026.03.17" or a nightly "2026.03.17.123456" as comparable numbers.
+fn ytdlp_date(version: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = version.trim().split('.').map(|p| p.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// Whether a yt-dlp version is older than `YTDLP_MIN`. Unknown formats are not.
+pub fn ytdlp_too_old(version: &str) -> bool {
+    matches!((ytdlp_date(version), ytdlp_date(YTDLP_MIN)), (Some(v), Some(min)) if v < min)
+}
+
+/// The yt-dlp to run, refused when it is too old. Versions are remembered per
+/// file (path, size and change time), so this runs `--version` once per copy.
+pub async fn ytdlp_usable(s: &Settings) -> Result<PathBuf, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    static SEEN: OnceLock<Mutex<HashMap<Key, Option<String>>>> = OnceLock::new();
+
+    let bin = ytdlp(s).ok_or("yt-dlp was not found. Install it from Settings → Tools, or set its path there.")?;
+    let meta = std::fs::metadata(&bin).ok();
+    let key = (bin.clone(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()));
+    let seen = SEEN.get_or_init(Default::default);
+    let cached = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
+    let version = match cached {
+        Some(v) => v,
+        None => {
+            let v = version_of("yt-dlp", &bin).await;
+            seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, v.clone());
+            v
+        }
+    };
+    match version {
+        Some(v) if ytdlp_too_old(&v) => Err(format!(
+            "This yt-dlp ({v}) is too old: versions before {YTDLP_MIN} have a known security problem. Update it in Settings → Tools."
+        )),
+        _ => Ok(bin),
+    }
+}
+
 pub fn ffmpeg(s: &Settings) -> Option<PathBuf> {
     find("ffmpeg", &s.ffmpeg_path)
 }
@@ -202,7 +247,15 @@ async fn version(bin: &Path, arg: &str) -> Option<String> {
     .ok()?
     .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().next()?.trim().to_string();
+    short_version(text.lines().next()?)
+}
+
+/// The version from a tool's first `--version` line.
+fn short_version(line: &str) -> Option<String> {
+    let line = line.trim().to_string();
+    if line.is_empty() {
+        return None;
+    }
     // "ffmpeg version 9.1 Copyright ..." -> "9.1"; "deno 2.6.1 (stable, ...)" -> "2.6.1"
     let short = match line.split_whitespace().collect::<Vec<_>>().as_slice() {
         // Some builds append a vendor: "9.1-https://www.martin-riedl.de".
@@ -237,6 +290,8 @@ pub struct ToolInfo {
     pub update_available: bool,
     pub checked_at: Option<u64>,
     pub installing: bool,
+    /// Too old to be used (yt-dlp below `YTDLP_MIN`).
+    pub too_old: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -263,7 +318,7 @@ pub async fn status(app: &AppHandle, s: &Settings) -> ToolStatus {
         tools.push(ToolInfo {
             name: tool.name().into(),
             path: found.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
-            version,
+            version: version.clone(),
             required,
             purpose: purpose.into(),
             source: found.map(|(_, s)| s),
@@ -272,7 +327,35 @@ pub async fn status(app: &AppHandle, s: &Settings) -> ToolStatus {
             update_available: entry.as_ref().is_some_and(|e| e.update_available),
             checked_at: entry.as_ref().map(|e| e.checked_at),
             installing: managed::is_installing(tool),
+            too_old: tool == Tool::YtDlp && version.as_deref().is_some_and(ytdlp_too_old),
         });
     }
     ToolStatus { tools }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_tool_versions() {
+        assert_eq!(short_version("ffmpeg version 9.1-https://www.martin-riedl.de Copyright (c) 2000-2026").as_deref(), Some("9.1"));
+        assert_eq!(short_version("ffmpeg version 8.1.1 Copyright (c) 2000-2026 the FFmpeg developers").as_deref(), Some("8.1.1"));
+        assert_eq!(short_version("deno 2.6.1 (stable, release, aarch64-apple-darwin)").as_deref(), Some("2.6.1"));
+        assert_eq!(short_version("0.6.0+df70f0b3a1").as_deref(), Some("0.6.0"));
+        assert_eq!(short_version("2026.12.12\n").as_deref(), Some("2026.12.12"));
+        assert_eq!(short_version("   "), None);
+    }
+
+    #[test]
+    fn knows_too_old_ytdlp() {
+        assert!(ytdlp_too_old("2026.03.17"), "affected by CVE-2026-50023");
+        assert!(ytdlp_too_old("2025.12.31"));
+        assert!(ytdlp_too_old("2026.06.08.235959"), "a nightly before the fix");
+        assert!(!ytdlp_too_old(YTDLP_MIN));
+        assert!(!ytdlp_too_old("2026.06.09.120000"));
+        assert!(!ytdlp_too_old("2027.01.02"));
+        assert!(!ytdlp_too_old("unknown"), "unknown versions are not refused");
+        assert!(!ytdlp_too_old(""));
+    }
 }

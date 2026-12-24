@@ -75,7 +75,11 @@ pub fn file_stem(title: &str) -> String {
         .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .take(150)
         .collect();
-    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    // Also no leading "-" or "@": the name is passed to N_m3u8DL-RE, which
+    // would read "--key=…" as an option and "@file" as a file of options.
+    let trimmed = cleaned
+        .trim_start_matches(|c: char| c == '.' || c == '-' || c == '@' || c.is_whitespace())
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() { "video".to_string() } else { trimmed.to_string() }
 }
 

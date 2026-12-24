@@ -436,7 +436,8 @@ export async function runScheduleScenario(fileUrl: string, dir: string) {
     const a = await api.startDownload({ url: fileUrl, title: "Scheduled soon", quality: "best", startAt: Date.now() + 8000, trimStart: 1, trimEnd: 3, compat: "prefer-h264" });
     const b = await api.startDownload({ url: fileUrl, title: "Scheduled later", quality: "best", startAt: Date.now() + 75_000 });
     step(`A ${a.id} status=${a.status} startsIn=${Math.round(((a.startAt ?? 0) - Date.now()) / 1000)}s; B ${b.id} startsIn=${Math.round(((b.startAt ?? 0) - Date.now()) / 1000)}s`);
-    useApp.setState((s) => ({ jobs: { ...s.jobs, [a.id]: a, [b.id]: b } }));
+    useApp.getState().upsertJob(a);
+    useApp.getState().upsertJob(b);
     for (let t = 0; t < 120 && !["done", "error"].includes(useApp.getState().jobs[a.id]?.status ?? ""); t++) await wait(500);
     const ja = useApp.getState().jobs[a.id];
     step(`A: status=${ja?.status} file=${ja?.filePath ?? ""} error=${ja?.error ?? ""}`);

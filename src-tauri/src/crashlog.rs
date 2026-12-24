@@ -30,16 +30,62 @@ pub fn crash_dir() -> Option<PathBuf> {
     log_dir().map(|d| d.join("crashes"))
 }
 
-/// Blanks web addresses and file paths, line by line.
+/// Blanks web addresses and file paths, line by line. Also used for
+/// "Copy diagnostics".
 pub fn redact_lines(text: &str) -> String {
-    text.lines()
-        .map(|line| {
-            let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-            let words: Vec<String> = line.split_whitespace().map(redact_word).collect();
-            format!("{indent}{}", words.join(" "))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    text.lines().map(redact_line).collect::<Vec<_>>().join("\n")
+}
+
+/// The closing mark for an opening quote or bracket.
+fn closer(c: char) -> Option<char> {
+    match c {
+        '\'' => Some('\''),
+        '"' => Some('"'),
+        '`' => Some('`'),
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '<' => Some('>'),
+        _ => None,
+    }
+}
+
+fn looks_like_path(w: &str) -> bool {
+    w.starts_with('/') || w.contains(":\\") || w.starts_with("~/") || w.starts_with("\\\\") || w.contains("/Users/") || w.contains("/home/")
+}
+
+/// One line. A quoted path can contain spaces ("'/Users/x/My clip.mp4'", as
+/// yt-dlp writes them): everything up to its closing quote is blanked.
+fn redact_line(line: &str) -> String {
+    let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+    let mut out: Vec<String> = Vec::new();
+    // Inside a quoted path that goes on after a space: its closing mark.
+    let mut inside: Option<char> = None;
+    for w in line.split_whitespace() {
+        if let Some(close) = inside {
+            if let Some(i) = w.find(close) {
+                // The rest of the path is dropped; what follows its quote stays.
+                if let Some(last) = out.last_mut() {
+                    last.push_str(&w[i..]);
+                }
+                inside = None;
+            }
+            continue;
+        }
+        let quoted = w.chars().next().and_then(|c| closer(c).map(|close| (c, close)));
+        let rest = quoted.map_or(w, |(c, _)| &w[c.len_utf8()..]);
+        if let Some((opener, close)) = quoted.filter(|_| looks_like_path(rest) && !rest.contains("://")) {
+            match rest.find(close) {
+                Some(i) => out.push(format!("{opener}{}{}", redact_word(&rest[..i]), &rest[i..])),
+                None => {
+                    out.push(format!("{opener}{}", redact_word(rest)));
+                    inside = Some(close);
+                }
+            }
+        } else {
+            out.push(redact_word(w));
+        }
+    }
+    format!("{indent}{}", out.join(" "))
 }
 
 /// The app's own pages: kept in stack traces, so "Crash@tauri://localhost/assets/index.js:3:8" still says where.
@@ -56,10 +102,11 @@ fn redact_word(w: &str) -> String {
             let tail = url[end..].find(':').map(|i| &url[end + i..]).filter(|t| t.chars().all(|c| c == ':' || c.is_ascii_digit())).unwrap_or("");
             return format!("{prefix}{}{tail}", &url[..end]);
         }
-        return format!("{prefix}<address>");
+        // Closing quotes and punctuation after the address stay.
+        let trail_len = url.len() - url.trim_end_matches(['\'', '"', ')', ']', '>', ',', ';', '`']).len();
+        return format!("{prefix}<address>{}", &url[url.len() - trail_len..]);
     }
-    let is_path = w.starts_with('/') || w.contains(":\\") || w.starts_with("~/") || w.contains("/Users/") || w.contains("/home/");
-    if !is_path {
+    if !looks_like_path(w) {
         return w.to_string();
     }
     // Rust source files in backtraces say where the crash was and hold nothing private.
@@ -153,6 +200,22 @@ mod tests {
         let r = redact_lines("failed to open https://site.test/v?id=1 at /Users/me/Movies/x.mp4\n  C:\\Users\\me\\a.txt done");
         assert_eq!(r, "failed to open <address> at <path>\n  <path> done");
         assert!(!r.contains("me/"));
+    }
+
+    #[test]
+    fn blanks_quoted_paths_with_spaces() {
+        // How yt-dlp reports file errors.
+        let line = "ERROR: unable to open for writing: [Errno 13] Permission denied: '/Users/sam/Downloads/My summer clip.mp4.part' (retrying)";
+        let r = redact_lines(line);
+        assert_eq!(r, "ERROR: unable to open for writing: [Errno 13] Permission denied: '<path>' (retrying)");
+        assert!(!r.contains("sam") && !r.contains("summer"));
+        assert_eq!(redact_lines("saved to \"/home/kim/Videos/a b c.mkv\", done"), "saved to \"<path>\", done");
+        assert_eq!(redact_lines("in (/Users/kim/x.mp4) now"), "in (<path>) now");
+        assert_eq!(redact_lines(r"copy 'C:\Users\Kim\Videos\clip one.mp4' failed"), "copy '<path>' failed");
+        assert_eq!(redact_lines(r"open \\server\share\clip.mp4"), "open <path>");
+        // Quotes around other things are left alone.
+        assert_eq!(redact_lines("format 'best' is not available"), "format 'best' is not available");
+        assert_eq!(redact_lines("fetch 'https://site.test/v?id=1' failed"), "fetch '<address>' failed");
     }
 
     #[test]

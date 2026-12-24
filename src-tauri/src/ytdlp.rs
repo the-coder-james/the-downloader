@@ -378,6 +378,9 @@ fn referer_args(referer: Option<&str>) -> Vec<String> {
     args
 }
 
+/// yt-dlp probes allowed to run at the same time; others wait their turn.
+pub const MAX_PROBES: usize = 3;
+
 fn base_args() -> Vec<String> {
     ["--ignore-config", "--no-update", "--no-color", "--no-playlist", "--encoding", "utf-8"]
         .iter()
@@ -388,7 +391,7 @@ fn base_args() -> Vec<String> {
 async fn probe_once(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, String> {
     let url = detect::clean_url(&req.url).ok_or("Enter a web address that starts with http:// or https://")?;
     let settings = app.state::<AppState>().settings();
-    let bin = tools::ytdlp(&settings).ok_or("yt-dlp was not found. Install it from Settings → Tools, or set its path there.")?;
+    let bin = tools::ytdlp_usable(&settings).await?;
     let (cookie_args, _guard) = cookies::args(app, &settings).await;
 
     let mut args = base_args();
@@ -431,6 +434,10 @@ async fn probe_once(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, S
 /// Probes a URL; a "playlist" with a single entry (pages with one embedded
 /// video often come back that way) is probed again as that video.
 pub async fn probe(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, String> {
+    // At most a few yt-dlp probes at once, whatever asks for them (a page can
+    // open the pick dialog, which probes several addresses).
+    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_PROBES);
+    let _permit = PROBES.acquire().await.map_err(|e| e.to_string())?;
     let referer = req.referer.clone();
     let result = probe_once(app, req).await?;
     match result.playlist.as_ref().map(|p| p.entries.as_slice()) {
@@ -469,7 +476,24 @@ fn valid_format_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
+/// `download_args_marked` with the plain "TDL" marker (tests).
+#[cfg(test)]
 pub fn download_args(s: &Settings, req: &DownloadRequest, cookie_args: Vec<String>) -> Vec<String> {
+    download_args_marked(s, req, cookie_args, "TDL")
+}
+
+/// The folder a download is saved in (`-P`).
+pub fn output_dir(s: &Settings, req: &DownloadRequest) -> std::path::PathBuf {
+    match req.subfolder.as_deref().and_then(crate::jobs::folder_name) {
+        Some(sub) => std::path::Path::new(&s.download_dir).join(sub),
+        None => std::path::PathBuf::from(&s.download_dir),
+    }
+}
+
+/// `download_args` with the app's output lines starting with `marker`
+/// instead of "TDL". Each run uses a random marker, and titles and paths are
+/// printed as JSON: a title can't add lines of its own that look like ours.
+pub fn download_args_marked(s: &Settings, req: &DownloadRequest, cookie_args: Vec<String>, marker: &str) -> Vec<String> {
     let quality = req.quality.clone().unwrap_or_else(|| s.default_quality.clone());
     let audio_only = quality == "audio";
     let lang = req.audio_language.as_deref().filter(|l| valid_lang(l));
@@ -487,27 +511,24 @@ pub fn download_args(s: &Settings, req: &DownloadRequest, cookie_args: Vec<Strin
         "-f".into(),
         selector,
         "-P".into(),
-        match req.subfolder.as_deref().and_then(crate::jobs::folder_name) {
-            Some(sub) => std::path::Path::new(&s.download_dir).join(sub).to_string_lossy().into_owned(),
-            None => s.download_dir.clone(),
-        },
+        output_dir(s, req).to_string_lossy().into_owned(),
         "-o".into(),
         output_template(&s.file_names).into(),
         "--newline".into(),
         "--progress".into(),
         "--progress-template".into(),
-        PROGRESS_TEMPLATE.into(),
+        PROGRESS_TEMPLATE.replacen("TDL", marker, 1),
         "--progress-template".into(),
-        POSTPROCESS_TEMPLATE.into(),
+        POSTPROCESS_TEMPLATE.replacen("TDL", marker, 1),
         "--print".into(),
-        "video:TDLTITLE:%(title)s".into(),
+        format!("video:{marker}TITLE:%(title)j"),
         "--print".into(),
-        "after_move:TDLFILE:%(filepath)s".into(),
+        format!("after_move:{marker}FILE:%(filepath)j"),
         // Live streams are recorded until stopped; these say so, and where to.
         "--print".into(),
-        "video:TDLLIVE:%(is_live)s".into(),
+        format!("video:{marker}LIVE:%(is_live)s"),
         "--print".into(),
-        "video:TDLDEST:%(filename)s".into(),
+        format!("video:{marker}DEST:%(filename)j"),
         "--no-simulate".into(),
         "--no-mtime".into(),
         // A bare ".../x.m3u8" link is titled ".m3u8 <date>": a leading dot

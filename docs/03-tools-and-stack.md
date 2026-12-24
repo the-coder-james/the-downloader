@@ -21,6 +21,7 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | Build | Vite | 8.4 (Rolldown/Oxc) | Fast dev server; Tauri's documented setup |
 | Types | TypeScript | 7.1 (native compiler) | Strict mode, catches API drift between Rust and TS |
 | Tauri plugins | dialog 2.9, opener 2.7, log 2.10, clipboard-manager 2.5 | | Folder picker; "Show in folder" and "Open" (called from Rust); logs; reading a copied link for the opt-in clipboard watcher (from Rust only, no UI permission) |
+| UI tests | Vitest 5.1, jsdom 31, Testing Library (React 16.3, DOM 10.4, user-event 14.6) | | Dev dependencies only. Reuse the Vite config; Tauri's `mockIPC` stands in for Rust |
 | Node | 24 LTS (`.nvmrc`) | Needs ≥ 22.12 for Vite 8 | Only used to build the UI |
 
 ## External tools (runtime)

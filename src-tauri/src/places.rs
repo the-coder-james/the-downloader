@@ -65,6 +65,9 @@ pub struct Places {
     path: Option<PathBuf>,
     data: Mutex<Data>,
     dirty: AtomicBool,
+    /// Held from taking the snapshot until it is on disk, so saves from the
+    /// timer, "Clear history" and quitting can't overtake each other.
+    saving: Mutex<()>,
 }
 
 fn title_of(title: &str) -> String {
@@ -103,11 +106,14 @@ impl Places {
             .map(|text| {
                 serde_json::from_str(&text).unwrap_or_else(|e| {
                     log::warn!("places.json could not be read, starting empty: {e}");
+                    if let Some(p) = &path {
+                        crate::files::keep_unreadable(p);
+                    }
                     Data::default()
                 })
             })
             .unwrap_or_default();
-        Self { path, data: Mutex::new(data), dirty: AtomicBool::new(false) }
+        Self { path, data: Mutex::new(data), dirty: AtomicBool::new(false), saving: Mutex::new(()) }
     }
 
     fn changed(&self) {
@@ -116,6 +122,7 @@ impl Places {
 
     /// Writes the file if anything changed since the last save.
     pub fn save_if_dirty(&self) {
+        let _saving = self.saving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -127,11 +134,7 @@ impl Places {
                 Err(_) => return,
             }
         };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).is_err() {
+        if crate::files::write_private(path, text.as_bytes()).is_err() {
             log::warn!("could not save bookmarks and history");
             self.dirty.store(true, Ordering::Release);
         }
@@ -313,6 +316,40 @@ mod tests {
         assert!(!p.visit("about:blank", ""));
         assert!(!p.visit("file:///etc/passwd", ""));
         assert_eq!(p.list("").history.len(), 2);
+    }
+
+    #[test]
+    fn saves_at_the_same_time_keep_everything() {
+        let path = temp_file();
+        let p = Places::load(Some(path.clone()));
+        // The timer, "Clear history" and quitting can all save at once.
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let p = &p;
+                s.spawn(move || {
+                    for i in 0..50 {
+                        p.visit(&format!("https://site{t}.test/{i}"), "");
+                        p.save_if_dirty();
+                    }
+                });
+            }
+        });
+        p.save_if_dirty();
+        let again = Places::load(Some(path.clone()));
+        assert_eq!(again.data.lock().unwrap().history.len(), 200, "the last save has every visit");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_aside() {
+        let path = temp_file();
+        std::fs::write(&path, "{ not json").unwrap();
+        let p = Places::load(Some(path.clone()));
+        assert!(p.list("").history.is_empty());
+        let mut bad = path.clone().into_os_string();
+        bad.push(".bad");
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json", "kept for recovery, not overwritten");
+        let _ = std::fs::remove_file(bad);
     }
 
     #[test]

@@ -30,21 +30,23 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: Settings) -> CmdResult<Settings> {
     settings.sanitize();
     settings::save(&app, &settings)?;
-    if state.settings().browser_mode != settings.browser_mode {
+    // Compare with what was in use before storing the new settings, so each
+    // change is seen even when several change in one save.
+    let changes = settings::Changes::between(&state.settings(), &settings);
+    *state.settings.write().unwrap() = settings.clone();
+    if changes.browser_mode {
         // Tabs and the browser window can't move between modes: close them.
-        *state.settings.write().unwrap() = settings.clone();
         browser::close_all(&app);
     }
-    if settings.watch_clipboard && !state.settings().watch_clipboard {
+    if changes.clipboard_on {
         // Offer what is copied now, even if it was seen before.
         clipboard::reset();
     }
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
     state.doh.set_provider(&settings.dns_over_https);
-    let scriptlets_changed = state.settings().scriptlets != settings.scriptlets;
     // Ads switched on or off, or a site allowed: give each tab the right rules.
     crate::cblock::apply_all(&app);
-    if scriptlets_changed {
+    if changes.scriptlets {
         set_up_scriptlets(&app, settings.scriptlets);
     }
     if state.blocker.set_extra_lists(&settings.extra_lists) {
@@ -63,7 +65,6 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
         });
     }
     state.slots.set_limit(settings.max_concurrent as usize);
-    *state.settings.write().unwrap() = settings.clone();
     Ok(settings)
 }
 
@@ -160,6 +161,11 @@ fn job_file(state: &AppState, id: &str) -> CmdResult<std::path::PathBuf> {
     let jobs = state.jobs.lock().unwrap();
     let path = jobs.get(id).and_then(|j| j.info.file_path.clone()).ok_or("This download has no file")?;
     let path = std::path::PathBuf::from(path);
+    // Never a network share: even checking one can send the user's Windows
+    // credentials to its server.
+    if !path.is_absolute() || path.to_string_lossy().starts_with(r"\\") {
+        return Err("This download has no file".into());
+    }
     if !path.is_file() {
         return Err("The file is no longer there. It may have been moved or deleted.".into());
     }
@@ -180,14 +186,16 @@ pub fn reveal_file(app: AppHandle, state: State<'_, AppState>, id: String) -> Cm
 
 #[tauri::command]
 pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let (running, blob, player) = {
+    let (running, blob, player, orphaned) = {
         let mut jobs = state.jobs.lock().unwrap();
         let job = jobs.get_mut(&id).ok_or("No such download")?;
-        // yt-dlp jobs stop through their channel.
-        if let Some(tx) = job.cancel.take() {
-            let _ = tx.send(Stop::Cancel);
-        }
-        (!job.info.is_finished(), job.info.blob, job.info.player)
+        // yt-dlp jobs stop through their channel. If nothing listens any
+        // more (its task is gone), the job is marked cancelled here.
+        let orphaned = match job.cancel.take() {
+            Some(tx) => tx.send(Stop::Cancel).is_err(),
+            None => true,
+        };
+        (!job.info.is_finished(), job.info.blob, job.info.player, orphaned)
     };
     // Transfers from a page: stop them here and throw away what arrived.
     let stopped = running
@@ -197,7 +205,7 @@ pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -
                 true
             }
             (true, _) => state.blob_saves.cancel_job(&id),
-            _ => false,
+            _ => orphaned,
         };
     if stopped {
         jobs::set(&app, &id, |j| {
@@ -323,7 +331,7 @@ pub async fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> CmdResul
         errs.sort_by_key(|j| std::cmp::Reverse(j.created_at));
         errs.iter()
             .take(5)
-            .map(|j| redact(j.error_detail.as_deref().or(j.error.as_deref()).unwrap_or("")))
+            .map(|j| crate::crashlog::redact_lines(j.error_detail.as_deref().or(j.error.as_deref()).unwrap_or("")).replace('\n', " "))
             .collect()
     };
 
@@ -381,23 +389,6 @@ fn os_version() -> String {
         }
     }
     "unknown version".into()
-}
-
-/// Removes URLs and file paths from an error line.
-pub fn redact(text: &str) -> String {
-    text.split_whitespace()
-        .map(|w| {
-            let lower = w.to_ascii_lowercase();
-            if lower.contains("://") {
-                "<url>"
-            } else if w.starts_with('/') || w.contains(":\\") || w.starts_with("~/") {
-                "<path>"
-            } else {
-                w
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The UI tells which language it is shown in ("en" or "ja").
@@ -1061,6 +1052,19 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
             }
         }
         "picked" => {
+            // A page can send this itself, with no click (the shortcut and the
+            // button only react to real input, but a page can call the command
+            // directly). So: only from the page on screen, at most one every
+            // two seconds per tab, and the app comes forward only when the user
+            // is in that page's window.
+            if !browser::is_active(&app, webview.label()) {
+                return Ok(());
+            }
+            static LIMITER: std::sync::LazyLock<std::sync::Mutex<detect::PickLimiter>> = std::sync::LazyLock::new(Default::default);
+            if !LIMITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).allow(webview.label(), std::time::Instant::now()) {
+                log::info!("ignored a repeated pick from {}", webview.label());
+                return Ok(());
+            }
             // Record the clicked element's own URL first, if it is a real file.
             let _ = detect::record(
                 &mut state.detected.lock().unwrap(),
@@ -1071,7 +1075,9 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
             let mut picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page_title);
             picked.tab = Some(webview.label().to_string());
             let _ = app.emit_to("main", "media-picked", picked);
-            browser::focus_main(&app);
+            if webview.window().is_focused().unwrap_or(false) {
+                browser::focus_main(&app);
+            }
         }
         "navigated" => {
             // history.pushState in a single-page app: same origin only.

@@ -104,7 +104,14 @@ export function ToolsSettings({ draft, set }: Props) {
               <p className="muted small">{tr(tool.purpose)}</p>
               {tool.path && <p className="muted small code" title={tool.path}>{tool.path}</p>}
               {tool.updateAvailable && <p className="warn-text small">{t("A newer version is available.")}</p>}
-              {tool.source !== "managed" && age != null && age > 60 && (
+              {tool.tooOld && (
+                <p className="bad small">
+                  {t(
+                    "This version has a known security problem, so the app won't use it. Update it, or install the app's own copy, which keeps itself up to date.",
+                  )}
+                </p>
+              )}
+              {tool.source !== "managed" && !tool.tooOld && age != null && age > 60 && (
                 <p className="warn-text small">
                   {t(
                     "This yt-dlp is {n} days old. Sites change often, so old versions stop working. Install the app's own copy, which updates itself.",

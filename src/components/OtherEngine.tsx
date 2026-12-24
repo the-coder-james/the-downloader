@@ -36,7 +36,7 @@ export function OtherEngine({ url, referer, title, onQueued }: Props) {
     setBusy(true);
     try {
       const job = await api.startDownload({ url, referer, title, quality: "best", engine: "nre" });
-      useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+      useApp.getState().upsertJob(job);
       notify({ kind: "info", text: t("Added to downloads: {title}", { title: job.title }), action: { label: t("View"), run: () => setView("queue") } });
       onQueued?.();
     } catch (e) {

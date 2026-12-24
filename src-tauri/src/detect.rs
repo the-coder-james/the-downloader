@@ -174,6 +174,27 @@ pub fn record(
     Some(entry)
 }
 
+/// Limits "picked" reports: a page can send them itself, without any click.
+#[derive(Default)]
+pub struct PickLimiter {
+    last: std::collections::HashMap<String, std::time::Instant>,
+}
+
+/// One pick per tab in this time.
+pub const PICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl PickLimiter {
+    /// Whether a pick from `tab` at `now` is let through (and remembered).
+    pub fn allow(&mut self, tab: &str, now: std::time::Instant) -> bool {
+        self.last.retain(|_, at| now.duration_since(*at) < PICK_INTERVAL);
+        if self.last.contains_key(tab) {
+            return false;
+        }
+        self.last.insert(tab.to_string(), now);
+        true
+    }
+}
+
 /// Builds the "user clicked this video" payload from a report and the list of
 /// streams already seen on the same page.
 pub fn picked(
@@ -244,6 +265,20 @@ pub fn picked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_picks_per_tab() {
+        let mut l = PickLimiter::default();
+        let t0 = std::time::Instant::now();
+        assert!(l.allow("tab-1", t0));
+        assert!(!l.allow("tab-1", t0 + std::time::Duration::from_millis(500)), "a repeat within 2 s is dropped");
+        assert!(l.allow("tab-2", t0 + std::time::Duration::from_millis(500)), "other tabs are not affected");
+        assert!(l.allow("tab-1", t0 + PICK_INTERVAL), "allowed again after 2 s");
+        // A page sending picks in a loop gets one through every 2 s.
+        let mut l = PickLimiter::default();
+        let let_through = (0..100).filter(|i| l.allow("tab-9", t0 + std::time::Duration::from_millis(100 * i))).count();
+        assert_eq!(let_through, 5);
+    }
 
     fn k(u: &str) -> Option<&'static str> {
         classify(&Url::parse(u).unwrap(), None)

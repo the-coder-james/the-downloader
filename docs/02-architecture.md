@@ -122,10 +122,18 @@ The browser window loads hostile content, so the design limits what a page can r
    - `capabilities/browser.json` → webviews `tab-*` and `browser`, remote `https://*` and `http://*`, get **only** `report_media` and `page_config`. No events, no plugins, no file system.
    - Both commands also check the webview label in Rust (defence in depth).
 2. **Everything from a page is data.** Reports are size-limited, URLs must parse as http(s), kinds are allow-listed, and the list is capped at 300 entries. A hostile page can at worst add junk entries to "Found media". Nothing is downloaded without a user click.
-3. **No argument injection.** yt-dlp gets the URL after `--`; format ids must match `[A-Za-z0-9._-]{1,64}` or the preset is used; referer URLs are re-parsed.
+   - **Picks without a click are contained.** A page can send a "picked" report itself, which opens the pick dialog, and the dialog probes the addresses in it with yt-dlp. So:
+     - the shortcut and the button react only to real input (`isTrusted`);
+     - Rust accepts a pick only from the page on screen, at most one per tab every 2 s (`detect::PickLimiter`);
+     - the app window comes forward only when the user is in that page's window;
+     - at most 3 yt-dlp probes run at once (`ytdlp::MAX_PROBES`);
+     - answers to an earlier pick's probes are dropped.
+3. **No argument injection.** yt-dlp gets the URL after `--`; format ids must match `[A-Za-z0-9._-]{1,64}` or the preset is used; referer URLs are re-parsed. Names passed to N_m3u8DL-RE never start with `-` or `@`. yt-dlp's output lines that the app reads start with a random marker per run, and titles and paths are printed as JSON, so a title can't add lines of its own. A saved path is accepted only inside that run's download folder, and "Open" never touches a network share.
+   - **yt-dlp below a minimum version is refused** (`tools::YTDLP_MIN`, now 2026.06.09 for CVE-2026-50023), whichever copy it is. Settings → Tools says why.
 4. **No app origin for remote pages.** Navigations to `tauri.localhost`, `ipc.localhost`, `asset.localhost`, `file:` and other non-web schemes are refused.
 5. **Separate profile.** The browser has its own data folder (and `profile_identifier` on macOS), so site cookies never mix with the app UI, and the proxy setting never touches the main window.
-6. **Cookies stay local.** With "Built-in browser" sign-ins, cookies are written to a temporary `cookies.txt` (`0600` on Unix) for one yt-dlp run and deleted afterwards (`CookieFile` drop guard).
+6. **Cookies stay local.** With "Built-in browser" sign-ins, cookies are written to a temporary `cookies.txt` (`0600` on Unix) for one yt-dlp run and deleted afterwards (`CookieFile` drop guard, also when writing fails). Files left by a crash or a quit during a download are removed at start-up and on quit.
+   - **Private files.** Settings (which can hold a proxy password), download history, bookmarks and history, and the companion token are written through `files::write_private`: a unique temporary file created `0600`, then renamed. Two saves can't mix, and an unreadable file is kept as `.bad` instead of being overwritten.
 7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate.
 8. **Main window CSP.** `default-src 'self'`; images may come from https (for thumbnails); connections only to the IPC.
 9. **Non-video downloads are refused** in the browser window (installers and archives are a classic malware route); media downloads are handed to yt-dlp instead.
@@ -164,6 +172,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `blobsave.rs` | Whole-file blob transfers (ADR-0009): token per transfer, tab check, order and size limits, container sniffing, temporary file and final name, idle sweep |
 | `places.rs` | Bookmarks and browsing history (`places.json`): visits, titles, filtered lists, address bar suggestions. Written by a background task a few seconds after a change, and on quit |
 | `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |
+| `files.rs` | Writing the app's own files: atomic, private (`0600`), unique temporary names; keeps unreadable files as `.bad` |
 | `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text (always English; the UI translates it, ADR-0017) |
 | `crashlog.rs` | Local crash reports: panic hook with backtrace, reports from the UI's error screen, redaction, keeps the newest 20 |
 

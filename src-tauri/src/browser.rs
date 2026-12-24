@@ -479,6 +479,11 @@ pub fn places_changed(app: &AppHandle) {
     let _ = app.emit_to("main", "places-changed", ());
 }
 
+/// Whether `label` is the page being shown (the active tab, or the browser window's page).
+pub fn is_active(app: &AppHandle, label: &str) -> bool {
+    app.state::<AppState>().browser.lock().unwrap().active.as_deref() == Some(label)
+}
+
 pub fn focus_main(app: &AppHandle) {
     if let Some(main) = app.get_window("main") {
         let _ = main.unminimize();

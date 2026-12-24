@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, Radio, RotateCw, Square, Trash2, X } from "lucide-react";
 import { api, errorText, type JobInfo } from "../lib/api";
 import { bytes, duration, speed } from "../lib/format";
-import { useApp } from "../store";
+import { useApp, withJob } from "../store";
 import { locale, t } from "../i18n";
 import { tr } from "../i18n/backend";
 
@@ -90,11 +90,12 @@ export function QueueView() {
   }
 
   function clearFinished() {
+    // The ones finished now are cleared (as Rust does); updates that arrive
+    // meanwhile are kept, including a job that finishes during the call.
+    const cleared = new Set(list.filter((j) => !ACTIVE.has(j.status)).map((j) => j.id));
     void act(async () => {
       await api.clearFinished();
-      useApp.setState({
-        jobs: Object.fromEntries(list.filter((j) => ACTIVE.has(j.status)).map((j) => [j.id, j])),
-      });
+      useApp.setState((s) => ({ jobs: Object.fromEntries(Object.entries(s.jobs).filter(([id]) => !cleared.has(id))) }));
     });
   }
 
@@ -191,7 +192,8 @@ export function QueueView() {
                       act(async () => {
                         const next = await api.retryDownload(j.id);
                         useApp.setState((s) => {
-                          const jobs = { ...s.jobs, [next.id]: next };
+                          // The new job may already be there from its event: keep the newer one.
+                          const jobs = { ...withJob(s.jobs, next) };
                           delete jobs[j.id];
                           return { jobs };
                         });

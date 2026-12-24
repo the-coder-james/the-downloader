@@ -23,7 +23,7 @@ export function Sidebar({ inert }: { inert?: boolean }) {
 
   const active = Object.values(jobs).filter((j) => ["queued", "downloading", "processing"].includes(j.status)).length;
   const found = pageUrl ? detected.filter((d) => d.pageUrl === pageUrl).length : 0;
-  const missing = tools.some((t) => t.required && !t.path);
+  const missing = tools.some((t) => t.required && (!t.path || t.tooOld));
   const badge: Partial<Record<View, number>> = { queue: active, browser: found };
 
   return (

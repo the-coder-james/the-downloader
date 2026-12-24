@@ -48,7 +48,9 @@ export function onLangChange(f: () => void): () => void {
 
 function fill(s: string, vars?: Vars): string {
   if (!vars) return s;
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(typeof vars[k] === "number" ? num(vars[k] as number) : vars[k]) : m));
+  return s.replace(/\{(\w+)\}/g, (m, k: string) =>
+    Object.prototype.hasOwnProperty.call(vars, k) ? String(typeof vars[k] === "number" ? num(vars[k] as number) : vars[k]) : m,
+  );
 }
 
 /** The text for `key` in the current language, with {name} filled from `vars`. */

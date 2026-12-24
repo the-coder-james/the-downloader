@@ -63,6 +63,27 @@ pub struct Settings {
 
 pub const LANGUAGES: &[&str] = &["system", "en", "ja"];
 
+/// What a save changes that needs more than storing the new settings.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changes {
+    /// Tabs and the browser window must close.
+    pub browser_mode: bool,
+    /// The clipboard watcher was switched on.
+    pub clipboard_on: bool,
+    /// Scriptlets were switched on or off.
+    pub scriptlets: bool,
+}
+
+impl Changes {
+    pub fn between(old: &Settings, new: &Settings) -> Changes {
+        Changes {
+            browser_mode: old.browser_mode != new.browser_mode,
+            clipboard_on: new.watch_clipboard && !old.watch_clipboard,
+            scriptlets: old.scriptlets != new.scriptlets,
+        }
+    }
+}
+
 pub const FILE_NAMES: &[&str] = &["title-id", "title", "uploader-title", "date-title"];
 
 /// "500K", "2M", "1.5M", "1G" (bytes per second).
@@ -197,7 +218,8 @@ pub fn save(app: &AppHandle, s: &Settings) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    // It can hold a proxy password: readable by the user only.
+    crate::files::write_private(&path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -218,6 +240,16 @@ mod tests {
         for bad in ["", "proxy:3128", "file:///etc/passwd", "ftp://x", "http://"] {
             assert!(!valid_proxy(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn sees_every_change_in_one_save() {
+        let old = Settings::default();
+        let new = Settings { browser_mode: "window".into(), scriptlets: !old.scriptlets, watch_clipboard: true, ..Settings::default() };
+        assert_eq!(Changes::between(&old, &new), Changes { browser_mode: true, clipboard_on: true, scriptlets: true });
+        assert_eq!(Changes::between(&new, &new), Changes::default());
+        let off = Settings { watch_clipboard: false, ..new.clone() };
+        assert!(!Changes::between(&new, &off).clipboard_on, "switching the watcher off needs no reset");
     }
 
     #[test]

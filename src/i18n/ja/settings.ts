@@ -123,6 +123,8 @@ export const settings = {
   found: "検出",
   "Not found": "見つかりません",
   "A newer version is available.": "新しいバージョンがあります。",
+  "This version has a known security problem, so the app won't use it. Update it, or install the app's own copy, which keeps itself up to date.":
+    "このバージョンには既知のセキュリティ上の問題があるため、アプリでは使いません。更新するか、自動で最新に保たれるアプリ専用のコピーをインストールしてください。",
   "This yt-dlp is {n} days old. Sites change often, so old versions stop working. Install the app's own copy, which updates itself.":
     "この yt-dlp は {n} 日前のものです。サイトはよく変わるため、古いバージョンは動かなくなります。自動で更新される、アプリ専用のコピーをインストールしてください。",
   "Last checked for updates {when}": "最後に更新を確認: {when}",

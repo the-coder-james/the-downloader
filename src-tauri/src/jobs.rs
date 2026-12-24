@@ -87,6 +87,11 @@ pub enum JobStatus {
 #[serde(rename_all = "camelCase")]
 pub struct JobInfo {
     pub id: String,
+    /// Goes up with every change. Updates can reach the UI out of order (they
+    /// are sent after the job list is unlocked), so it keeps the highest.
+    /// Not read back from the history file: the counter restarts with the app.
+    #[serde(default, skip_deserializing)]
+    pub rev: u64,
     pub url: String,
     /// Kept so Retry repeats exactly the same download.
     #[serde(default)]
@@ -151,6 +156,7 @@ impl JobInfo {
     pub fn new(id: &str, req: &DownloadRequest, quality: &str) -> Self {
         Self {
             id: id.to_string(),
+            rev: next_rev(),
             url: req.url.clone(),
             referer: req.referer.clone(),
             format_id: req.format_id.clone(),
@@ -261,17 +267,7 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     request.subfolder = request.subfolder.as_deref().and_then(folder_name);
     request.engine = request.engine.filter(|e| e == "nre");
     request.compat = request.compat.filter(|c| matches!(c.as_str(), "prefer-h264" | "convert-h264"));
-    let ok_time = |t: &f64| t.is_finite() && *t >= 0.0 && *t < 7.0 * 24.0 * 3600.0;
-    request.trim_start = request.trim_start.filter(ok_time);
-    request.trim_end = request.trim_end.filter(ok_time);
-    if let (Some(a), Some(b)) = (request.trim_start, request.trim_end) {
-        if b <= a {
-            return Err("The end of the part to keep must come after its start".into());
-        }
-    }
-    // Only future times, at most 30 days ahead.
-    let now = now_ms();
-    request.start_at = request.start_at.filter(|t| *t > now && *t < now + 30 * 24 * 3600 * 1000);
+    check_times(&request, now_ms())?;
     if let Some(q) = &request.quality {
         if !crate::settings::QUALITIES.contains(&q.as_str()) {
             request.quality = None;
@@ -285,8 +281,74 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx), pid: None });
     log::info!("job {id} queued ({}, {quality})", host(&request.url));
     emit(app, &info);
-    tauri::async_runtime::spawn(run(app.clone(), id, request, rx));
+    spawn_run(app, id, request, rx);
     Ok(info)
+}
+
+pub const CRASHED: &str = "The download stopped because of an error in the app. Retry to start it again.";
+
+/// Runs a job's task and makes sure the job ends in a final state even if
+/// the task panics, so it can still be retried or removed.
+fn spawn_run(app: &AppHandle, id: String, request: DownloadRequest, rx: oneshot::Receiver<Stop>) {
+    let task = tauri::async_runtime::spawn(run(app.clone(), id.clone(), request, rx));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let crashed = task.await.is_err();
+        let unfinished = {
+            let state = app.state::<AppState>();
+            let jobs = state.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            jobs.get(&id).is_some_and(|j| !j.info.is_finished())
+        };
+        if crashed || unfinished {
+            log::error!("job {id} ended without a result (task {})", if crashed { "panicked" } else { "returned early" });
+            clear_pid(&app, &id);
+            set(&app, &id, |j| j.fail(CRASHED));
+        }
+    });
+}
+
+/// Downloads can start at most this far ahead.
+pub const MAX_SCHEDULE_MS: u64 = 30 * 24 * 3600 * 1000;
+
+/// Refuses times the download can't honour, rather than ignoring them (which
+/// would start a download scheduled for later right away).
+fn check_times(r: &DownloadRequest, now: u64) -> Result<(), String> {
+    let ok_time = |t: f64| t.is_finite() && (0.0..7.0 * 24.0 * 3600.0).contains(&t);
+    if r.trim_start.is_some_and(|t| !ok_time(t)) || r.trim_end.is_some_and(|t| !ok_time(t)) {
+        return Err("The part to keep must be within the video".into());
+    }
+    if let (Some(a), Some(b)) = (r.trim_start, r.trim_end) {
+        if b <= a {
+            return Err("The end of the part to keep must come after its start".into());
+        }
+    }
+    match r.start_at {
+        Some(t) if t <= now => Err("The start time has passed. Choose a later time, or start it now.".into()),
+        Some(t) if t > now + MAX_SCHEDULE_MS => Err("Downloads can be scheduled at most 30 days ahead.".into()),
+        _ => Ok(()),
+    }
+}
+
+/// A line from yt-dlp, with this run's marker turned back into "TDL". A line
+/// that starts with "TDL" without the marker is not ours and can never be
+/// read as one.
+fn ours(line: &str, marker: &str) -> String {
+    match line.strip_prefix(marker) {
+        Some(rest) => format!("TDL{rest}"),
+        None if line.starts_with("TDL") => format!(" {line}"),
+        None => line.to_string(),
+    }
+}
+
+/// A value printed with yt-dlp's JSON conversion (`%(title)j`).
+fn json_text(value: &str) -> Option<String> {
+    serde_json::from_str::<String>(value.trim()).ok()
+}
+
+/// Whether `path` is inside `dir`, with no ".." steps out of it.
+fn within(dir: &Path, path: &Path) -> bool {
+    use std::path::Component;
+    path.is_absolute() && path.starts_with(dir) && !path.components().any(|c| matches!(c, Component::ParentDir))
 }
 
 /// Starts again a scheduled download saved before the app quit.
@@ -301,7 +363,13 @@ pub fn resume_scheduled(app: &AppHandle, id: &str) {
         r.start_at = job.info.start_at;
         r
     };
-    tauri::async_runtime::spawn(run(app.clone(), id.to_string(), request, rx));
+    spawn_run(app, id.to_string(), request, rx);
+}
+
+/// The next job revision (see `JobInfo::rev`).
+pub fn next_rev() -> u64 {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) -> Option<JobInfo> {
@@ -309,6 +377,8 @@ fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) -> Option<Job
     let mut jobs = state.jobs.lock().unwrap();
     let job = jobs.get_mut(id)?;
     f(&mut job.info);
+    // Taken while the list is locked, so revisions follow the order of changes.
+    job.info.rev = next_rev();
     if job.info.is_finished() {
         job.cancel = None;
     }
@@ -421,12 +491,12 @@ async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut 
                 let Some(text) = text else { break };
                 window.push_str(&text);
                 if window.len() > 16_000 {
-                    let cut = window.len() - 8_000;
-                    let at = window.char_indices().map(|(i, _)| i).find(|i| *i >= cut).unwrap_or(0);
-                    window.drain(..at);
+                    let keep = crate::nre::tail(&window, 8_000).len();
+                    window.drain(..window.len() - keep);
                 }
                 if last_emit.elapsed() > Duration::from_millis(250) {
-                    if let Some(p) = crate::nre::parse_progress(&window[window.len().saturating_sub(2_000)..].chars().collect::<String>()) {
+                    // Its progress bar is made of multi-byte characters: cut only between characters.
+                    if let Some(p) = crate::nre::parse_progress(crate::nre::tail(&window, 2_000)) {
                         set(app, id, |j| {
                             if j.status == JobStatus::Downloading {
                                 j.progress = p.percent;
@@ -689,13 +759,20 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
 
     let settings = state.settings();
-    let Some(bin) = tools::ytdlp(&settings) else {
-        set(&app, &id, |j| j.fail("yt-dlp was not found. Install it from Settings → Tools, or set its path there."));
-        return;
+    let bin = match tools::ytdlp_usable(&settings).await {
+        Ok(bin) => bin,
+        Err(e) => {
+            set(&app, &id, |j| j.fail(&e));
+            return;
+        }
     };
 
     let (cookie_args, _cookie_guard) = cookies::args(&app, &settings).await;
-    let args = ytdlp::download_args(&settings, &req, cookie_args);
+    // The app's own lines from yt-dlp start with this; anything else that
+    // looks like one (a title can contain anything) is ignored.
+    let marker = format!("TDL{}", uuid::Uuid::new_v4().simple());
+    let args = ytdlp::download_args_marked(&settings, &req, cookie_args, &marker);
+    let out_dir = ytdlp::output_dir(&settings, &req);
 
     let child = tools::command(&bin)
         .args(&args)
@@ -757,7 +834,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         tokio::select! {
             line = rx.recv() => {
                 let Some((is_err, line)) = line else { break };
-                let line = line.trim_start_matches('\r').to_string();
+                let line = ours(line.trim_start_matches('\r'), &marker);
                 if let Some(p) = parse_progress(&line).filter(|p| !p.subtitle) {
                     let finished = p.status == "finished";
                     let mut force = false;
@@ -796,9 +873,9 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
                         j.eta = None;
                     });
                 } else if let Some(title) = line.strip_prefix("TDLTITLE:") {
-                    let title = title.trim().to_string();
+                    let title = json_text(title).map(|t| t.trim().to_string()).unwrap_or_default();
                     set(&app, &id, |j| {
-                        if j.title == j.url && !title.is_empty() && title != "NA" { j.title = title; }
+                        if j.title == j.url && !title.is_empty() && title != "NA" { j.title = title.chars().take(300).collect(); }
                     });
                 } else if line.trim() == "TDLLIVE:True" {
                     set(&app, &id, |j| {
@@ -807,10 +884,14 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
                         j.stage = Some("Recording".into());
                     });
                 } else if let Some(path) = line.strip_prefix("TDLDEST:") {
-                    dest = Some(PathBuf::from(path.trim()));
+                    if let Some(p) = json_text(path).map(PathBuf::from).filter(|p| within(&out_dir, p)) {
+                        dest = Some(p);
+                    }
                 } else if let Some(path) = line.strip_prefix("TDLFILE:") {
-                    let path = path.trim().to_string();
-                    set(&app, &id, |j| j.file_path = Some(path));
+                    match json_text(path).filter(|p| within(&out_dir, Path::new(p))) {
+                        Some(path) => set(&app, &id, |j| j.file_path = Some(path)),
+                        None => log::warn!("job {id}: ignored a saved-file path outside the download folder"),
+                    }
                 } else if is_err && line.starts_with("ERROR:") {
                     last_error = Some(line.trim_start_matches("ERROR:").trim().to_string());
                 } else if !line.trim().is_empty() {
@@ -893,6 +974,83 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_repeats_every_choice_but_starts_now() {
+        let req: DownloadRequest = serde_json::from_value(serde_json::json!({
+            "url": "https://site.test/watch/1", "title": "Sunset", "referer": "https://site.test/",
+            "formatId": "137", "formatNeedsAudio": true, "quality": "720", "subtitles": ["en", "de"],
+            "audioLanguage": "de", "subfolder": "Show", "liveFromStart": true, "engine": "nre",
+            "trimStart": 1.5, "trimEnd": 9.0, "compat": "prefer-h264", "startAt": 1_900_000_000_000u64
+        }))
+        .unwrap();
+        let again = JobInfo::new("a", &req, "720").request();
+        assert_eq!(again.url, req.url);
+        assert_eq!(again.title.as_deref(), Some("Sunset"));
+        assert_eq!(again.referer, req.referer);
+        assert_eq!((again.format_id.as_deref(), again.format_needs_audio), (Some("137"), Some(true)));
+        assert_eq!(again.quality.as_deref(), Some("720"));
+        assert_eq!(again.subtitles, req.subtitles);
+        assert_eq!(again.audio_language.as_deref(), Some("de"));
+        assert_eq!(again.subfolder.as_deref(), Some("Show"));
+        assert_eq!((again.live_from_start, again.engine.as_deref()), (req.live_from_start, Some("nre")));
+        assert_eq!((again.trim_start, again.trim_end, again.compat.as_deref()), (Some(1.5), Some(9.0), Some("prefer-h264")));
+        assert_eq!(again.start_at, None, "a retry starts now");
+        // No title: the job shows the address, and a retry asks yt-dlp again.
+        let bare: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v", "title": "  " })).unwrap();
+        let job = JobInfo::new("b", &bare, "best");
+        assert_eq!(job.title, "https://site.test/v");
+        assert_eq!(job.request().title, None);
+    }
+
+    #[test]
+    fn revisions_go_up_and_are_not_read_back() {
+        let req: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v" })).unwrap();
+        let a = JobInfo::new("a", &req, "best");
+        let b = JobInfo::new("b", &req, "best");
+        assert!(b.rev > a.rev && a.rev > 0);
+        let text = serde_json::to_string(&b).unwrap();
+        assert!(text.contains("\"rev\":"), "sent to the UI");
+        let back: JobInfo = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.rev, 0, "a loaded job starts below every new revision");
+    }
+
+    #[test]
+    fn only_this_runs_marker_counts() {
+        let m = "TDLabc123";
+        assert_eq!(ours("TDLabc123FILE:\"/dl/a.mp4\"", m), "TDLFILE:\"/dl/a.mp4\"");
+        // A title that put its own line in yt-dlp's output.
+        assert_eq!(ours("TDLFILE:/etc/hosts", m), " TDLFILE:/etc/hosts");
+        assert!(ours("TDLFILE:/etc/hosts", m).strip_prefix("TDLFILE:").is_none());
+        assert_eq!(ours("[download] 5%", m), "[download] 5%");
+        // JSON values keep a title's line breaks inside the value.
+        assert_eq!(json_text("\"Nice\\nTDLFILE:/etc/hosts\"").as_deref(), Some("Nice\nTDLFILE:/etc/hosts"));
+        assert_eq!(json_text("NA"), None);
+        let dir = Path::new("/dl/videos");
+        assert!(within(dir, Path::new("/dl/videos/a.mp4")));
+        assert!(within(dir, Path::new("/dl/videos/Show/a.mp4")));
+        assert!(!within(dir, Path::new("/dl/videos/../../etc/hosts")));
+        assert!(!within(dir, Path::new("/etc/hosts")));
+        assert!(!within(dir, Path::new("a.mp4")));
+    }
+
+    #[test]
+    fn refuses_times_it_cannot_honour() {
+        let req = |v: serde_json::Value| -> DownloadRequest {
+            let mut o = serde_json::json!({ "url": "https://site.test/v" });
+            o.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+            serde_json::from_value(o).unwrap()
+        };
+        let now = 1_800_000_000_000u64;
+        assert!(check_times(&req(serde_json::json!({})), now).is_ok());
+        assert!(check_times(&req(serde_json::json!({ "startAt": now + 60_000 })), now).is_ok());
+        assert!(check_times(&req(serde_json::json!({ "startAt": now - 1 })), now).unwrap_err().contains("passed"));
+        assert!(check_times(&req(serde_json::json!({ "startAt": now + MAX_SCHEDULE_MS + 1 })), now).unwrap_err().contains("30 days"));
+        assert!(check_times(&req(serde_json::json!({ "trimStart": 10.0, "trimEnd": 5.0 })), now).is_err());
+        assert!(check_times(&req(serde_json::json!({ "trimStart": -1.0 })), now).is_err());
+        assert!(check_times(&req(serde_json::json!({ "trimEnd": 8.0 * 24.0 * 3600.0 })), now).is_err());
+        assert!(check_times(&req(serde_json::json!({ "trimStart": 1.5, "trimEnd": 3.0 })), now).is_ok());
+    }
 
     #[test]
     fn parses_byte_progress() {

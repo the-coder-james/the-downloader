@@ -20,6 +20,7 @@ npm run tauri dev       # run the app (Vite on :1420 + Rust, hot reload for the 
 npm run dev             # UI only, in a normal browser, with sample data
 npm run typecheck       # TypeScript
 npm run build           # type-check + production UI build into dist/
+npm test                # UI unit and component tests (Vitest, jsdom, a fake Rust side); npm run test:watch to keep it running
 npm run test:rust       # cargo test
 npm run a11y            # accessibility: axe-core on every screen + keyboard checks (needs Chrome/Edge; CHROME_PATH to override)
 npm run test:detector   # the injected media detector, in headless Chrome against a local test site
@@ -42,6 +43,7 @@ npm run tauri build     # installers for this OS, in src-tauri/target/release/bu
 - `?view=browser&empty=1`: Browser view with no tab open
 - `?crash=1`: the error screen ("Something went wrong")
 - `?view=settings&crashes=1`: Settings with two saved crash reports
+- `?view=settings&oldytdlp=1`: Settings with a system yt-dlp too old to be used
 - `&lang=ja` on any of these: the screen in Japanese
 
 The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent, so it never ships.
@@ -101,6 +103,7 @@ The app log then shows each scenario step, each layout change and where each tab
 │   ├── components/          Sidebar, ProbeCard, PickDialog, Toasts
 │   ├── views/               DownloadView, BrowserView, QueueView, SettingsView
 │   ├── dev/mock.ts          browser-only preview data
+│   ├── test/                Vitest set-up and the fake Rust side for UI tests
 │   └── styles.css           design tokens, dark + light
 ├── src-tauri/
 │   ├── build.rs             app ACL manifest (every command listed)
@@ -130,18 +133,19 @@ The Japanese text was not written by a native speaker. Before a release, have on
 
 | Area | Tests |
 |---|---|
-| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin; a real VP9 MediaSource in a cross-origin iframe: picked with its URL, recording sends the stored init segment first, then appends in order, ends at end of stream or on stop, an EME player is refused with no data, other origins never see the request |
+| Media detector (`scripts/detector.test.mjs`) | A shortcut faked by the page picks nothing. Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin; a real VP9 MediaSource in a cross-origin iframe: picked with its URL, recording sends the stored init segment first, then appends in order, ends at end of stream or on stop, an EME player is refused with no data, other origins never see the request |
 | Browser extension (`scripts/extension.test.mjs`) | In real Chrome: fixed ID, per-tab detection (stream and file kept, segment skipped, new page resets), classification, native messaging to the app's binary in connector mode (registered in a throwaway profile). Needs `cargo build` first |
+| UI, with Vitest (`src/**/*.test.ts(x)`) | Formatting helpers; languages, `t()`, plurals, `tx()` and Rust messages (also Object's own names); the store against a fake Rust side (`src/test/backend.ts`): toasts, caps, late or stale job updates, updates during start-up, one failed start-up call, listeners registered once, pop-up and copied-link actions, a late probe answer; Downloads (Clear finished and Retry racing with updates, status lines, buttons per job); job starts from the pick dialog and the other engine; the video card's checks and the request it sends; Settings (allow-list cleaning, language switch) |
 | Translations (`scripts/i18n.test.mjs`) | Japanese texts keep the placeholders of their keys, nothing empty, no key unused or defined twice differently, every translated Rust message still in the Rust source, `tr()` on real advice and on unknown text, the extension's `_locales` match and are all used |
-| UI accessibility (`scripts/a11y.mjs`) | axe-core on 27 screens (8 of them in Japanese, plus the error screen) × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
-| `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
-| `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
+| UI accessibility (`scripts/a11y.mjs`) | axe-core on 28 screens (8 of them in Japanese, plus the error screen and a too-old yt-dlp) × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
+| `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication; picks limited to one per tab every 2 s |
+| `jobs.rs` | Retry repeats every choice but the start time. Start times and trims that can't be honoured are refused (not ignored); only this run's marker counts in yt-dlp's output, JSON values, saved paths must be inside the download folder; job revisions go up and aren't read back. Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
 | `ytdlp.rs` | Download options become arguments (and bad values never do), sections and name presets (no folders). Format selectors (also with an audio language), probe parsing, DRM filtering, subtitles and audio languages, flat playlists, `--` separator, invalid format ids and language codes, subtitle and subfolder arguments |
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection, the "Dangerous site blocked" page (escaped, self-contained) |
 | `mserec.rs` | Init segment and encryption detection (MP4 boxes, WebM ContentEncryption), tracks and parts, every refusal (other tab, wrong token, media before init, encrypted, not a stream, skipped track, too many tracks, oversize), discard and closed tabs, start-up cleanup touches only its own leftovers; with ffmpeg, a real H.264 + AAC recording with a quality switch becomes one MP4 with both parts |
-| `nre.rs` | DRM detection in manifests (DASH, Smooth, HLS FairPlay/Widevine/PlayReady/SAMPLE-AES, AES-128 allowed), media playlists of a master, a command line with no decryption options, progress from redraws, error and crash text, free names |
+| `nre.rs` | Progress parsing never cuts inside a character (every cut length of real output), page titles never become options. DRM detection in manifests (DASH, Smooth, HLS FairPlay/Widevine/PlayReady/SAMPLE-AES, AES-128 allowed), media playlists of a master, a command line with no decryption options, progress from redraws, error and crash text, free names |
 | `companion.rs` | Framing and its size cap, requests, browser-launch detection, registrations name only our extension and leave others alone, listener + connector (token, mode 600, stale endpoint) |
 | `safebrowsing.rs` | Expressions for Google's documented examples, canonicalization, response handling (canary, frame-only, unknown, other hashes), key shape; ignored: a made-up key refused, Keychain round trip, a real match with `TDL_SAFE_BROWSING_KEY` |
 | `scriptlets.rs` | Pinned files, the trust rule (trusted scriptlets never injected), IP-address hosts; ignored: the real pipeline (download, verify, Deno) and dumping the real script |
@@ -149,8 +153,13 @@ The Japanese text was not written by a native speaker. Before a release, have on
 | `doh.rs` | DNS query bytes, answer parsing (compression, CNAMEs, NXDOMAIN, wrong id, truncation), literals, switching providers; `real_doh_lookups` (ignored) asks each provider |
 | `cblock.rs` | Conversion keeps network rules only with exceptions after blocks, nothing to convert, identifiers follow the list text; `real_lists_convert` (ignored) converts the downloaded lists within WebKit's limit |
 | `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
-| `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
-| `crashlog.rs` | Web addresses and paths removed from reports while the app's own code locations and Rust source files stay; only the newest 20 kept |
+| `places.rs` | Saves from four threads at once keep every visit; an unreadable file is kept aside. Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
+| `crashlog.rs` | Web addresses and paths removed from reports (also quoted paths with spaces, Windows and network paths) while the app's own code locations and Rust source files stay; only the newest 20 kept. The same redaction is used for "Copy diagnostics" |
+| `settings.rs` | Bad values dropped; every change in one save is seen (browser mode, clipboard watcher, scriptlets) |
+| `files.rs` | Private (`0600`) atomic writes, eight writers at once leave one whole file and no temporary files, unreadable files kept as `.bad` |
+| `history.rs` | The 500-entry cap never drops an unfinished (scheduled) download |
+| `cookies.rs` | Leftover cookie files are swept (only the app's own `<uuid>.txt`); the guard removes its file |
+| `tools.rs` | Version lines of every tool; yt-dlp versions below the minimum are refused (nightlies too); unknown versions are not |
 | `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
 | `errors.rs` | Advice for 11 real yt-dlp error lines; unknown errors pass through |
 | `state.rs` | Slot limiter: raising and lowering the limit while jobs wait |

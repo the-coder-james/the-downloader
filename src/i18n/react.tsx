@@ -15,7 +15,7 @@ export function tx(key: Key, parts: Record<string, ReactNode>, vars?: Vars): Rea
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(/\{(\w+)\}/g)) {
-    if (!(m[1] in parts)) continue;
+    if (!Object.prototype.hasOwnProperty.call(parts, m[1])) continue;
     out.push(text.slice(last, m.index));
     out.push(<Fragment key={out.length}>{parts[m[1]]}</Fragment>);
     last = m.index! + m[0].length;

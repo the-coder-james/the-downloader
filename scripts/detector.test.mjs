@@ -169,6 +169,17 @@ try {
   const hidden = await page.$eval("#ad-box", (el) => getComputedStyle(el).display);
   check(hidden === "none", "cosmetic CSS from page_config hides matching elements");
 
+  // A page faking the shortcut gets nothing (it would open the pick dialog
+  // and start probes without the user).
+  const pickedBefore = (await reports()).filter((x) => x.kind === "picked").length;
+  await page.evaluate(() => {
+    for (const target of [document, document.body, window]) {
+      target.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, shiftKey: true, code: "KeyD", key: "D", bubbles: true }));
+    }
+  });
+  await new Promise((r) => setTimeout(r, 200));
+  check((await reports()).filter((x) => x.kind === "picked").length === pickedBefore, "a shortcut faked by the page picks nothing");
+
   // Keyboard pick finds the video inside the shadow root.
   await page.keyboard.down("Alt");
   await page.keyboard.down("Shift");
@@ -207,9 +218,19 @@ try {
   const embedFrame = await frameWithDetector("/embed");
   const spyFrame = await frameWithDetector("/spy");
   const blobUrl = await blobFrame.evaluate(() => window.__blobUrl);
-  await blobFrame.evaluate(() =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, shiftKey: true, code: "KeyD", key: "D", bubbles: true })),
-  );
+  /** A real Alt+Shift+D in a frame (the detector ignores keys a page makes up). */
+  async function pressPick(frame) {
+    await frame.evaluate(() => {
+      document.body.tabIndex = -1;
+      document.body.focus();
+    });
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("Shift");
+    await page.keyboard.press("KeyD");
+    await page.keyboard.up("Shift");
+    await page.keyboard.up("Alt");
+  }
+  await pressPick(blobFrame);
   await new Promise((r) => setTimeout(r, 100));
   r = await reports();
   const blobPick = r.find((x) => x.kind === "picked" && x.isBlob);
@@ -238,7 +259,7 @@ try {
   const msFrame = await frameWithDetector("/msembed");
   await msFrame.evaluate(() => window.__ready);
   const msUrl = await msFrame.evaluate(() => window.__msUrl);
-  await msFrame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, shiftKey: true, code: "KeyD", key: "D", bubbles: true })));
+  await pressPick(msFrame);
   await new Promise((r) => setTimeout(r, 100));
   r = await reports();
   const msPick = r.find((x) => x.kind === "picked" && x.mseUrl);

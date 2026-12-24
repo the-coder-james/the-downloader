@@ -52,6 +52,9 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
 
+      - name: UI unit and component tests (Vitest)
+        run: npm test
+
       - name: Translation checks
         if: runner.os == 'Linux'
         run: npm run test:i18n

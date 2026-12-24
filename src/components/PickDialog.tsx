@@ -39,6 +39,8 @@ export function PickDialog() {
   const [probes, setProbes] = useState<Record<string, ProbeEntry>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const userChose = useRef(false);
+  // Each pick gets a number; answers to an earlier pick's probes are dropped.
+  const generation = useRef(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const language = useLang();
@@ -130,6 +132,7 @@ export function PickDialog() {
 
   // Probe the page and the two most likely streams as soon as the dialog opens.
   useEffect(() => {
+    generation.current++;
     setProbes({});
     setSelected(null);
     userChose.current = false;
@@ -165,13 +168,15 @@ export function PickDialog() {
   }, [close]);
 
   async function probe(s: Source) {
+    const gen = generation.current;
     setProbes((p) => ({ ...p, [s.key]: { loading: true } }));
+    let entry: ProbeEntry;
     try {
-      const result = await api.probe(s.url, s.referer);
-      setProbes((p) => ({ ...p, [s.key]: { loading: false, result } }));
+      entry = { loading: false, result: await api.probe(s.url, s.referer) };
     } catch (e) {
-      setProbes((p) => ({ ...p, [s.key]: { loading: false, error: errorText(e) } }));
+      entry = { loading: false, error: errorText(e) };
     }
+    if (gen === generation.current) setProbes((p) => ({ ...p, [s.key]: entry }));
   }
 
   if (!picked) return null;
@@ -232,7 +237,7 @@ export function PickDialog() {
                 setSavingBlob(true);
                 try {
                   const job = await api.blobSave(picked.tab!, picked.blobUrl!, picked.pageTitle, picked.pageUrl);
-                  useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+                  useApp.getState().upsertJob(job);
                   notify({ kind: "info", text: t("Saving from the page: {title}", { title: job.title }), action: { label: t("View"), run: () => setView("queue") } });
                   close();
                 } catch (e) {
@@ -336,7 +341,7 @@ export function PickDialog() {
                 setStartingRec(true);
                 try {
                   const job = await api.mseRecordStart(picked.tab!, picked.mseUrl!, picked.pageTitle, picked.pageUrl);
-                  useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+                  useApp.getState().upsertJob(job);
                   notify({ kind: "info", text: t("Recording from the player. Keep the video playing."), action: { label: t("View"), run: () => setView("queue") } });
                   close();
                 } catch (e) {

@@ -127,10 +127,13 @@ export function languageName(code: string): string {
   return original ? t("{name} (original)", { name }) : name;
 }
 
-/** "1:30" → 90, "1:02:03" → 3723, "45" → 45, "" → null; NaN for nonsense. */
+/** "1:30" → 90, "1:02:03" → 3723, "45" → 45, "" → null; NaN for nonsense.
+ *  With colons, minutes and seconds must be below 60 ("1:75" is NaN). */
 export function parseTime(text: string): number | null {
   const t = text.trim();
   if (!t) return null;
   if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(t)) return NaN;
-  return t.split(":").reduce((acc, part) => acc * 60 + Number(part), 0);
+  const parts = t.split(":").map(Number);
+  if (parts.length > 1 && parts.slice(1).some((p) => p >= 60)) return NaN;
+  return parts.reduce((acc, part) => acc * 60 + part, 0);
 }

@@ -6,3 +6,6 @@ src-tauri/gen/schemas/
 *.log
 docs/reports-audits/
 dist-extension/
+
+# Notes the review agents keep for later audits
+.claude/agent-memory/

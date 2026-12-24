@@ -40,7 +40,7 @@ async fn export_builtin(app: &AppHandle) -> Option<CookieFile> {
     if cookies.is_empty() {
         return None;
     }
-    let dir = app.path().app_cache_dir().ok()?.join("cookies");
+    let dir = dir(app)?;
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("{}.txt", uuid::Uuid::new_v4()));
 
@@ -68,6 +68,58 @@ async fn export_builtin(app: &AppHandle) -> Option<CookieFile> {
         opts.mode(0o600);
     }
     let mut file = opts.open(&path).ok()?;
+    // From here on the guard removes the file, also when writing fails.
+    let guard = CookieFile(path);
     file.write_all(text.as_bytes()).ok()?;
-    Some(CookieFile(path))
+    Some(guard)
+}
+
+fn dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join("cookies"))
+}
+
+/// Removes cookie files a crash or a quit during a download left behind
+/// (at start-up and on quit). Only the app's own `<uuid>.txt` files.
+pub fn sweep(app: &AppHandle) {
+    if let Some(d) = dir(app) {
+        sweep_dir(&d);
+    }
+}
+
+fn sweep_dir(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_suffix(".txt").is_some_and(|stem| uuid::Uuid::parse_str(stem).is_ok());
+        if ours && std::fs::remove_file(e.path()).is_ok() {
+            log::info!("removed a leftover cookie file");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweeps_only_its_own_files() {
+        let d = std::env::temp_dir().join(format!("tdl-cookies-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        let ours = d.join(format!("{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&ours, "# Netscape HTTP Cookie File").unwrap();
+        std::fs::write(d.join("notes.txt"), "keep").unwrap();
+        std::fs::write(d.join(format!("{}.json", uuid::Uuid::new_v4())), "keep").unwrap();
+        sweep_dir(&d);
+        assert!(!ours.exists());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_guard_removes_its_file() {
+        let p = std::env::temp_dir().join(format!("{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&p, "x").unwrap();
+        drop(CookieFile(p.clone()));
+        assert!(!p.exists());
+    }
 }
