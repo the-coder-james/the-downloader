@@ -1,3 +1,4 @@
+mod blobsave;
 mod blocker;
 mod browser;
 mod clipboard;
@@ -76,6 +77,7 @@ pub fn run() {
                 proxy_port,
                 script_token: uuid::Uuid::new_v4().simple().to_string(),
                 browser: Mutex::new(Default::default()),
+                blob_saves: Default::default(),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
 
@@ -138,6 +140,18 @@ pub fn run() {
                 }
             });
 
+            // Drop blob transfers whose page stopped sending.
+            let app_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    for f in app_handle.state::<AppState>().blob_saves.sweep(blobsave::IDLE_LIMIT) {
+                        jobs::set(&app_handle, &f.job_id, |j| j.fail(&f.reason));
+                        history::save(&app_handle);
+                    }
+                }
+            });
+
             // Tell the UI about blocker changes, at most once a second.
             let b = blocker;
             let app_handle = handle.clone();
@@ -180,6 +194,9 @@ pub fn run() {
             commands::retry_download,
             commands::cancel_download,
             commands::stop_recording,
+            commands::blob_save,
+            commands::blob_chunk,
+            commands::blob_done,
             commands::remove_job,
             commands::list_jobs,
             commands::clear_finished,

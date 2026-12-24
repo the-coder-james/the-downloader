@@ -14,19 +14,30 @@ const DETECTOR = readFileSync(new URL("../src-tauri/src/detector.js", import.met
   "test-token",
 );
 
-// The stub records invokes in the top frame (subframes relay to it).
+// The stub records invokes in the top frame (subframes relay to it), and the
+// blob calls in whichever frame makes them. It also counts every blob request
+// a frame sees, before the detector can hide it.
 const STUB = `
   window.__reports = [];
+  window.__blob = [];
+  window.__sawPull = 0;
+  window.addEventListener("message", (e) => { if (e.data && e.data.pull) window.__sawPull++; }, true);
   window.__TAURI_INTERNALS__ = {
-    invoke: (cmd, args) => {
+    invoke: (cmd, args, options) => {
       if (cmd === "report_media") window.__reports.push(args.report);
+      if (cmd === "blob_chunk") {
+        const h = (options && options.headers) || {};
+        window.__blob.push({ cmd, token: h["Tdl-Token"], offset: Number(h["Tdl-Offset"]), total: h["Tdl-Total"] ? Number(h["Tdl-Total"]) : null,
+          len: args.byteLength, head: Array.from(new Uint8Array(args.slice(0, 8))) });
+      }
+      if (cmd === "blob_done") window.__blob.push({ cmd, ...args });
       if (cmd === "page_config") return Promise.resolve({ css: "#ad-box { display: none !important; }", overlay: true });
       return Promise.resolve(null);
     },
   };
 `;
 
-const pageHtml = (port) => `<!doctype html><html><head><title>Test player</title></head><body>
+const pageHtml = (port, spyPort) => `<!doctype html><html><head><title>Test player</title></head><body>
 <div id="ad-box">AD</div>
 <div id="player-host" style="width:640px;height:360px"></div>
 <script>
@@ -43,13 +54,28 @@ const pageHtml = (port) => `<!doctype html><html><head><title>Test player</title
 </script>
 <!-- Cross-origin, like real embedded players: localhost is not 127.0.0.1. -->
 <iframe src="http://localhost:${port}/embed" style="width:400px;height:240px"></iframe>
+<!-- A player that holds its video as one Blob (same origin as /embed). -->
+<iframe src="http://localhost:${port}/blobembed" style="width:400px;height:240px"></iframe>
+<!-- Another site on the page: must never see a save request. -->
+<iframe src="http://127.0.0.1:${spyPort}/spy" style="width:100px;height:60px"></iframe>
 </body></html>`;
+
+const BLOB_SIZE = 5 * 1024 * 1024 + 123;
+const BLOB_EMBED = `<!doctype html><html><body style="margin:0">
+<video id="v" style="width:320px;height:180px;display:block;background:#000"></video>
+<script>
+  const bytes = new Uint8Array(${BLOB_SIZE});
+  bytes.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]); // ....ftypisom
+  window.__blobUrl = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+  document.getElementById("v").src = window.__blobUrl;
+</script></body></html>`;
 
 const EMBED = `<!doctype html><html><body><script>fetch("/embed/movie.mpd")</script></body></html>`;
 
 const server = createServer((req, res) => {
   const url = req.url || "/";
-  if (url === "/") return res.writeHead(200, { "content-type": "text/html" }).end(pageHtml(server.address().port));
+  if (url === "/") return res.writeHead(200, { "content-type": "text/html" }).end(pageHtml(server.address().port, spy.address().port));
+  if (url === "/blobembed") return res.writeHead(200, { "content-type": "text/html" }).end(BLOB_EMBED);
   if (url === "/embed") return res.writeHead(200, { "content-type": "text/html" }).end(EMBED);
   if (url.endsWith(".m3u8")) return res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end("#EXTM3U\n");
   if (url.startsWith("/api/playlist")) return res.writeHead(200, { "content-type": "application/x-mpegURL" }).end("#EXTM3U\n");
@@ -57,6 +83,8 @@ const server = createServer((req, res) => {
   if (url.endsWith(".ts")) return res.writeHead(200, { "content-type": "video/mp2t" }).end("x");
   res.writeHead(404).end();
 });
+const spy = createServer((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><p>other site</p>"));
+await new Promise((r) => spy.listen(0, "127.0.0.1", r));
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -67,7 +95,14 @@ const chrome = [
   "/usr/bin/chromium",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
 ].find((p) => p && existsSync(p));
-const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--site-per-process"] });
+// Site isolation off: puppeteer's evaluateOnNewDocument then reaches every
+// frame reliably (with out-of-process iframes it sometimes misses one).
+// Cross-origin rules (origin checks, postMessage targetOrigin) still apply.
+const browser = await puppeteer.launch({
+  executablePath: chrome,
+  headless: true,
+  args: ["--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"],
+});
 
 const failures = [];
 const check = (ok, what) => {
@@ -123,9 +158,47 @@ try {
   r = await reports();
   const nav = r.find((x) => x.kind === "navigated");
   check(!!nav && nav.url === base + "/watch/42", "history.pushState is reported as a navigation");
+
+  // A whole-file Blob in a cross-origin iframe.
+  async function frameWithDetector(suffix) {
+    const f = page.frames().find((x) => x.url().endsWith(suffix));
+    if (f && (await f.evaluate(() => !!window.__tdlInstalled && Array.isArray(window.__blob)))) return f;
+    throw new Error(`the detector did not load in the ${suffix} frame`);
+  }
+  const blobFrame = await frameWithDetector("/blobembed");
+  const embedFrame = await frameWithDetector("/embed");
+  const spyFrame = await frameWithDetector("/spy");
+  const blobUrl = await blobFrame.evaluate(() => window.__blobUrl);
+  await blobFrame.evaluate(() =>
+    document.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, shiftKey: true, code: "KeyD", key: "D", bubbles: true })),
+  );
+  await new Promise((r) => setTimeout(r, 100));
+  r = await reports();
+  const blobPick = r.find((x) => x.kind === "picked" && x.isBlob);
+  check(!!blobPick && blobPick.blobUrl === blobUrl && blobPick.mime === "blob", "picking a video that plays a whole Blob carries its blob: URL");
+
+  await page.evaluate((u) => window.__tdlPull("tok-1", u), blobUrl);
+  await page.evaluate(() => window.__tdlPull("tok-2", "blob:http://localhost:1/not-made-here"));
+  await blobFrame.waitForFunction(() => window.__blob.some((x) => x.cmd === "blob_done"), { timeout: 10_000 }).catch(() => {});
+  const sent = await blobFrame.evaluate(() => window.__blob);
+  const chunks = sent.filter((x) => x.cmd === "blob_chunk");
+  const done = sent.find((x) => x.cmd === "blob_done");
+  check(
+    chunks.length === 2 && chunks[0].offset === 0 && chunks[1].offset === chunks[0].len && chunks[0].total === BLOB_SIZE && chunks[1].total === null,
+    "the frame that made the blob sends it in order, with the size first",
+  );
+  check(chunks.every((c) => c.token === "tok-1") && chunks[0].head.slice(4, 8).join() === "102,116,121,112", "chunks carry the token and the file's own bytes");
+  check(!!done && done.size === BLOB_SIZE && done.error === null && chunks.reduce((n, c) => n + c.len, 0) === BLOB_SIZE, "then says it is done, with the full size");
+  const topSent = await page.evaluate(() => window.__blob.length);
+  const embedSent = await embedFrame.evaluate(() => window.__blob.length);
+  check(topSent === 0 && embedSent === 0, "frames that did not make the blob send nothing");
+  const spySaw = await spyFrame.evaluate(() => window.__sawPull);
+  const embedSaw = await embedFrame.evaluate(() => window.__sawPull);
+  check(spySaw === 0 && embedSaw >= 1, "the request (and its token) only reaches frames of the blob's own origin");
 } finally {
   await browser.close();
   server.close();
+  spy.close();
 }
 
 console.log(failures.length ? `\n${failures.length} detector check(s) failed.` : "\nAll detector checks passed.");

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blob-chunk"
+description = "Enables the blob_chunk command without any pre-configured scope."
+commands.allow = ["blob_chunk"]
+
+[[permission]]
+identifier = "deny-blob-chunk"
+description = "Denies the blob_chunk command without any pre-configured scope."
+commands.deny = ["blob_chunk"]

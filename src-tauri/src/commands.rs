@@ -108,6 +108,9 @@ pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) ->
         if !job.info.is_finished() {
             return Err("This download is still running".into());
         }
+        if job.info.blob {
+            return Err("This video came from the page itself. Open the page again and pick the video to save it.".into());
+        }
         job.info.request()
     };
     let info = jobs::start(&app, request)?;
@@ -154,11 +157,21 @@ pub fn reveal_file(app: AppHandle, state: State<'_, AppState>, id: String) -> Cm
 }
 
 #[tauri::command]
-pub fn cancel_download(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let mut jobs = state.jobs.lock().unwrap();
-    let job = jobs.get_mut(&id).ok_or("No such download")?;
-    if let Some(tx) = job.cancel.take() {
-        let _ = tx.send(Stop::Cancel);
+pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let blob = {
+        let mut jobs = state.jobs.lock().unwrap();
+        let job = jobs.get_mut(&id).ok_or("No such download")?;
+        if let Some(tx) = job.cancel.take() {
+            let _ = tx.send(Stop::Cancel);
+        }
+        job.info.blob && !job.info.is_finished()
+    };
+    if blob && state.blob_saves.cancel_job(&id) {
+        jobs::set(&app, &id, |j| {
+            j.status = jobs::JobStatus::Cancelled;
+            j.finished_at = Some(crate::state::now_ms());
+        });
+        history::save(&app);
     }
     Ok(())
 }
@@ -466,6 +479,136 @@ pub async fn update_filter_lists(state: State<'_, AppState>) -> CmdResult<Vec<St
     blocker.update().await
 }
 
+// ---------- saving a whole-file blob (blobsave.rs) ----------
+
+/// The user asked to save the video file a page holds in memory. Starts a
+/// transfer tied to that tab and asks the page to send it.
+#[tauri::command]
+pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_url: String, title: String, page_url: String) -> CmdResult<JobInfo> {
+    if !browser::is_browser_label(&tab) {
+        return Err("No such tab".into());
+    }
+    let webview = app.get_webview(&tab).ok_or("The page was closed. Open it again and pick the video.")?;
+    let blob_url = detect::clean_blob_url(&blob_url).ok_or("This video can't be saved from the page")?;
+    let title: String = title.trim().chars().take(300).collect();
+    let page = detect::clean_url(&page_url).map(|u| u.to_string()).unwrap_or_default();
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let request = DownloadRequest {
+        url: page.clone(),
+        title: Some(if title.is_empty() { "Video from the page".into() } else { title.clone() }),
+        thumbnail: None,
+        referer: None,
+        format_id: None,
+        format_needs_audio: None,
+        quality: Some("best".into()),
+        subtitles: vec![],
+        audio_language: None,
+        subfolder: None,
+    };
+    let mut info = JobInfo::new(&id, &request, "best");
+    info.blob = true;
+    info.status = jobs::JobStatus::Downloading;
+    info.stage = Some("Receiving the file from the page".into());
+
+    let dir = std::path::PathBuf::from(state.settings().download_dir);
+    let token = state.blob_saves.begin(&id, &tab, &dir, &title)?;
+    state.jobs.lock().unwrap().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
+    jobs::emit(&app, &info);
+    history::save(&app);
+    log::info!("job {id}: saving a blob from tab {tab}");
+
+    // serde_json makes both values safe JavaScript string literals.
+    let js = format!(
+        "window.__tdlPull && window.__tdlPull({}, {})",
+        serde_json::to_string(&token).map_err(|e| e.to_string())?,
+        serde_json::to_string(&blob_url).map_err(|e| e.to_string())?
+    );
+    if let Err(e) = webview.eval(&js) {
+        state.blob_saves.cancel_job(&id);
+        let msg = format!("Could not reach the page: {e}");
+        jobs::set(&app, &id, |j| j.fail(&msg));
+        return Err(msg);
+    }
+    Ok(info)
+}
+
+fn header<'a>(request: &'a tauri::ipc::Request<'_>, name: &str) -> Option<&'a str> {
+    request.headers().get(name).and_then(|v| v.to_str().ok())
+}
+
+/// One chunk of a blob, as raw bytes. Headers: `Tdl-Token`, `Tdl-Offset`,
+/// and `Tdl-Total` (the whole size) on the first chunk.
+#[tauri::command]
+pub fn blob_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    from_browser(&webview)?;
+    let token = header(&request, "tdl-token").ok_or("not allowed")?;
+    let offset: u64 = header(&request, "tdl-offset").and_then(|v| v.parse().ok()).ok_or("bad offset")?;
+    let total: Option<u64> = header(&request, "tdl-total").and_then(|v| v.parse().ok());
+    // Raw bytes normally; a JSON array of numbers when the page's CSP made
+    // Tauri fall back to postMessage.
+    let owned;
+    let data: &[u8] = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) => {
+            if items.len() > crate::blobsave::MAX_CHUNK {
+                return Err("chunk too large".into());
+            }
+            owned = items.iter().map(|v| v.as_u64().filter(|n| *n <= 255).map(|n| n as u8)).collect::<Option<Vec<u8>>>().ok_or("bad chunk")?;
+            &owned
+        }
+        _ => return Err("bad chunk".into()),
+    };
+    match state.blob_saves.chunk(webview.label(), token, offset, total, data) {
+        Ok(p) => {
+            jobs::set(&app, &p.job_id, |j| {
+                j.downloaded_bytes = Some(p.received);
+                j.total_bytes = p.total;
+                if let Some(t) = p.total.filter(|t| *t > 0) {
+                    j.progress = (p.received as f64 / t as f64 * 100.0).min(100.0);
+                }
+            });
+            Ok(())
+        }
+        Err(Some(f)) => {
+            log::warn!("job {}: blob refused: {}", f.job_id, f.reason);
+            jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
+            history::save(&app);
+            Err("refused".into())
+        }
+        Err(None) => Err("not allowed".into()),
+    }
+}
+
+/// The page sent the whole blob (`size` bytes), or could not read it.
+#[tauri::command]
+pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, token: String, size: f64, error: Option<String>) -> CmdResult<()> {
+    from_browser(&webview)?;
+    let size = if size.is_finite() && size >= 0.0 { size as u64 } else { 0 };
+    let result = state.blob_saves.finish(webview.label(), &token, size, error.as_deref());
+    match result {
+        Ok((job_id, path)) => {
+            log::info!("job {job_id} done (saved from the page)");
+            jobs::set(&app, &job_id, |j| {
+                j.status = jobs::JobStatus::Done;
+                j.progress = 100.0;
+                j.stage = None;
+                j.file_path = Some(path.to_string_lossy().into_owned());
+                j.finished_at = Some(crate::state::now_ms());
+            });
+            history::save(&app);
+            Ok(())
+        }
+        Err(Some(f)) => {
+            log::warn!("job {}: blob failed: {}", f.job_id, f.reason);
+            jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
+            history::save(&app);
+            Ok(())
+        }
+        Err(None) => Err("not allowed".into()),
+    }
+}
+
 // ---------- called by remote pages in the browser window ----------
 
 fn from_browser(webview: &Webview) -> CmdResult<()> {
@@ -507,7 +650,8 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
                 &page_url,
                 &page_title,
             );
-            let picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page_title);
+            let mut picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page_title);
+            picked.tab = Some(webview.label().to_string());
             let _ = app.emit_to("main", "media-picked", picked);
             browser::focus_main(&app);
         }
@@ -541,6 +685,7 @@ fn report_clone(r: &MediaReport) -> MediaReport {
         width: r.width,
         height: r.height,
         duration: r.duration,
+        blob_url: r.blob_url.clone(),
     }
 }
 

@@ -409,3 +409,10 @@ button.chip.toggle.on:hover:not(:disabled) { border-color: var(--accent); }
 @keyframes live-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 button.small-btn { padding: 5px 10px; font-size: 12.5px; }
+
+/* ---------- phase 3: saving a whole-file blob ---------- */
+.blob-save { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; margin: 0 20px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
+.blob-save > svg { color: var(--accent); }
+.blob-save p { margin: 0; }
+.blob-save p + p { margin-top: 2px; }
+@media (max-width: 1000px) { .blob-save { grid-template-columns: auto 1fr; } .blob-save > button { grid-column: 1 / -1; justify-self: end; } }

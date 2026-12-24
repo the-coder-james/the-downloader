@@ -90,6 +90,9 @@ pub struct JobInfo {
     /// When recording started (live streams).
     #[serde(default)]
     pub recording_since: Option<u64>,
+    /// Saved from a page's in-memory file (blobsave.rs): can't be retried.
+    #[serde(default)]
+    pub blob: bool,
     pub title: String,
     pub thumbnail: Option<String>,
     pub quality: String,
@@ -125,6 +128,7 @@ impl JobInfo {
             subfolder: req.subfolder.clone(),
             live: false,
             recording_since: None,
+            blob: false,
             title: req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| req.url.clone()),
             thumbnail: req.thumbnail.clone(),
             quality: quality.to_string(),
@@ -164,7 +168,7 @@ impl JobInfo {
         }
     }
 
-    fn fail(&mut self, raw: &str) {
+    pub(crate) fn fail(&mut self, raw: &str) {
         let raw = errors::clean(raw);
         match errors::explain(&raw) {
             Some(advice) => {
@@ -241,7 +245,7 @@ pub fn emit(app: &AppHandle, info: &JobInfo) {
     let _ = app.emit_to("main", "job-updated", info);
 }
 
-fn set(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) {
+pub(crate) fn set(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) {
     if let Some(info) = update(app, id, f) {
         emit(app, &info);
         if info.is_finished() {

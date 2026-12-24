@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Globe, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { FileDown, Globe, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { api, errorText, type ProbeResult } from "../lib/api";
 import { KIND_LABEL, fileName, host } from "../lib/format";
 import { useApp } from "../store";
@@ -29,6 +29,9 @@ export function PickDialog() {
   const picked = useApp((s) => s.picked);
   const close = useApp((s) => s.closePicked);
   const drmPages = useApp((s) => s.drmPages);
+  const notify = useApp((s) => s.notify);
+  const setView = useApp((s) => s.setView);
+  const [savingBlob, setSavingBlob] = useState(false);
   const [probes, setProbes] = useState<Record<string, ProbeEntry>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const userChose = useRef(false);
@@ -201,6 +204,38 @@ export function PickDialog() {
           <div className="notice warn">
             <TriangleAlert size={16} />
             This page uses DRM. If the video itself is protected, it cannot be downloaded.
+          </div>
+        )}
+
+        {picked.blobUrl && picked.tab && (
+          <div className="blob-save">
+            <FileDown size={20} aria-hidden />
+            <div>
+              <p><b>The page holds this video as a single file.</b></p>
+              <p className="muted small">
+                There is no stream address to give yt-dlp, but the page can hand the file over as it is. The app checks
+                that it is a video or audio file before saving it.
+              </p>
+            </div>
+            <button
+              className="primary"
+              disabled={savingBlob}
+              onClick={async () => {
+                setSavingBlob(true);
+                try {
+                  const job = await api.blobSave(picked.tab!, picked.blobUrl!, picked.pageTitle, picked.pageUrl);
+                  useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+                  notify({ kind: "info", text: `Saving from the page: ${job.title}`, action: { label: "View", run: () => setView("queue") } });
+                  close();
+                } catch (e) {
+                  notify({ kind: "error", text: errorText(e) });
+                } finally {
+                  setSavingBlob(false);
+                }
+              }}
+            >
+              {savingBlob ? <LoaderCircle size={16} className="spin" aria-hidden /> : <FileDown size={16} aria-hidden />} Save it from the page
+            </button>
           </div>
         )}
 

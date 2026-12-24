@@ -41,6 +41,8 @@ pub struct AppState {
     pub browser: Mutex<crate::browser::Browser>,
     /// Bookmarks and browsing history.
     pub places: crate::places::Places,
+    /// Whole-file blobs being sent by pages (see blobsave.rs).
+    pub blob_saves: crate::blobsave::Transfers,
 }
 
 impl AppState {

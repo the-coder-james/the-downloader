@@ -138,3 +138,35 @@ export async function runLiveScenario(liveUrl: string, dir: string) {
     step("settings restored; done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=blob TDL_DEV_DIR=<folder>: opens a page that plays a video
+ * from a whole-file Blob and picks it itself, then saves it from the page.
+ */
+export async function runBlobScenario(pageUrl: string, dir: string) {
+  const step = (s: string) => debugLog(`blob: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const until = async (ok: () => boolean, ms: number) => {
+    for (let t = 0; t < ms && !ok(); t += 250) await wait(250);
+    return ok();
+  };
+  try {
+    await api.saveSettings({ ...before, downloadDir: dir });
+    step(`open ${pageUrl}`);
+    await useApp.getState().openBrowser(pageUrl);
+    const got = await until(() => !!useApp.getState().picked?.blobUrl, 30_000);
+    const picked = useApp.getState().picked;
+    step(`picked=${got} blobUrl=${picked?.blobUrl ?? ""} tab=${picked?.tab ?? ""}`);
+    if (!picked?.blobUrl || !picked.tab) throw new Error("no blob pick");
+    const job = await api.blobSave(picked.tab, picked.blobUrl, picked.pageTitle, picked.pageUrl);
+    useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job }, picked: null }));
+    await until(() => ["done", "error"].includes(useApp.getState().jobs[job.id]?.status ?? ""), 30_000);
+    const j = useApp.getState().jobs[job.id];
+    step(`status=${j?.status} bytes=${j?.downloadedBytes ?? 0} file=${j?.filePath ?? ""} error=${j?.error ?? ""}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}

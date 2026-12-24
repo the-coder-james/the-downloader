@@ -38,6 +38,17 @@ pub struct MediaReport {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration: Option<f64>,
+    /// The `blob:` URL of a whole-file Blob the clicked video plays (mime "blob").
+    #[serde(default)]
+    pub blob_url: Option<String>,
+}
+
+/// A `blob:http(s)://…` URL of a reasonable length with no odd characters.
+pub fn clean_blob_url(raw: &str) -> Option<String> {
+    let ok = raw.len() <= 512
+        && (raw.starts_with("blob:https://") || raw.starts_with("blob:http://"))
+        && raw.chars().all(|c| c.is_ascii_graphic() && !"\"'<>\\`".contains(c));
+    ok.then(|| raw.to_string())
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -54,6 +65,11 @@ pub struct PickedVideo {
     pub duration: Option<f64>,
     /// Streams seen on the page, most likely first.
     pub candidates: Vec<DetectedMedia>,
+    /// Set when the video plays a whole file the page holds: it can be saved
+    /// from the page itself (see blobsave.rs).
+    pub blob_url: Option<String>,
+    /// The tab it was picked in.
+    pub tab: Option<String>,
 }
 
 /// Returns a clean http(s) URL, or None.
@@ -205,6 +221,12 @@ pub fn picked(
         height: report.height,
         duration: report.duration.filter(|d| d.is_finite()),
         candidates,
+        blob_url: report
+            .blob_url
+            .as_deref()
+            .filter(|_| report.mime.as_deref() == Some("blob"))
+            .and_then(clean_blob_url),
+        tab: None,
     }
 }
 
@@ -263,10 +285,21 @@ mod tests {
             width: None,
             height: None,
             duration: None,
+            blob_url: None,
         };
         assert!(record(&mut list, &r, "https://x.com/", "").is_some());
         assert!(record(&mut list, &r, "https://x.com/", "").is_none());
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].kind, "hls");
+    }
+
+    #[test]
+    fn blob_urls_are_checked() {
+        assert!(clean_blob_url("blob:https://v.test/4f1c-9a").is_some());
+        assert!(clean_blob_url("blob:null/4f1c").is_none());
+        assert!(clean_blob_url("https://v.test/x.mp4").is_none());
+        assert!(clean_blob_url("blob:https://v.test/a\"+alert(1)+\"").is_none());
+        assert!(clean_blob_url("blob:https://v.test/a b").is_none());
+        assert!(clean_blob_url(&format!("blob:https://v.test/{}", "a".repeat(600))).is_none());
     }
 }

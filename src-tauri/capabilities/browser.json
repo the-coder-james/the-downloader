@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "browser-remote",
-  "description": "Untrusted remote pages in the built-in browser (tabs 'tab-N' in the main window, or 'browser' in its own window). They may only report media they find and ask for cosmetic-filter CSS. Nothing else.",
+  "description": "Untrusted remote pages in the built-in browser (tabs 'tab-N' in the main window, or 'browser' in its own window). They may only report media they find, ask for cosmetic-filter CSS, and send a video file the user asked to save (blob_chunk/blob_done: only with a one-time token the app gives that tab, checked in blobsave.rs). Nothing else. The ':*' patterns cover sites on other ports: without them only the default ports match.",
   "webviews": [
     "browser",
     "tab-*"
@@ -9,11 +9,15 @@
   "remote": {
     "urls": [
       "https://*",
-      "http://*"
+      "http://*",
+      "https://*:*",
+      "http://*:*"
     ]
   },
   "permissions": [
     "allow-report-media",
+    "allow-blob-chunk",
+    "allow-blob-done",
     "allow-page-config"
   ]
 }

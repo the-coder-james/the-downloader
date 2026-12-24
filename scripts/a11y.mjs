@@ -26,6 +26,7 @@ const SCREENS = [
   ["browser (bookmarks)", "/?view=browser&panel=bookmarks"],
   ["browser (history)", "/?view=browser&panel=history"],
   ["pick dialog", "/?view=browser&pick=1"],
+  ["pick dialog (blob)", "/?view=browser&pick=blob"],
   ["downloads", "/?view=queue"],
   ["settings", "/?view=settings"],
 ];

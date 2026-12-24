@@ -24,6 +24,11 @@ function statusLine(j: JobInfo, now: number): string {
     case "queued":
       return "Waiting for a free slot";
     case "downloading": {
+      if (j.blob) {
+        return ["From the page", j.totalBytes ? `${j.progress.toFixed(0)}%` : "", j.totalBytes ? `${bytes(j.downloadedBytes)} of ${bytes(j.totalBytes)}` : bytes(j.downloadedBytes)]
+          .filter(Boolean)
+          .join(" · ");
+      }
       if (j.live) {
         const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
         return ["Recording live", duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
@@ -156,7 +161,7 @@ export function QueueView() {
                     </button>
                   </>
                 )}
-                {(j.status === "error" || j.status === "cancelled") && (
+                {(j.status === "error" || j.status === "cancelled") && !j.blob && (
                   <button
                     className="icon"
                     aria-label="Retry"

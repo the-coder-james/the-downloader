@@ -71,7 +71,7 @@ Status as of 2026-12-24, on branch `phase-3`:
 
 | Case | Approach | Status |
 |---|---|---|
-| `Blob` objects that hold a whole file | Read the blob in the page (`blob.stream()`) and send it in chunks over a dedicated, size-limited IPC channel to a file | ⏳ To do |
+| `Blob` objects that hold a whole file | Read the blob in the page (`blob.stream()`) and send it in chunks over a dedicated, size-limited IPC channel to a file | ✅ Built (ADR-0009): "Save it from the page" in the pick dialog; one-time token per transfer, sent only to frames of the blob's origin; raw chunks checked for order, size and a media container. Unit tests, headless-Chrome tests, real-app check. Fixed on the way: pages on a non-default port (`http://host:8080/`) had no detection at all, because the remote-IPC patterns `http://*`/`https://*` only match default ports; `:*` patterns were added |
 | Segments that never appear as media URLs (WebSocket, custom fetch wrappers) | **MSE recording**: wrap `SourceBuffer.appendBuffer` and copy the appended bytes per track to disk, then mux with ffmpeg. Disabled automatically when the media element has `MediaKeys` (EME): encrypted data is never recorded | ⏳ To do |
 | Manifests yt-dlp refuses | Optional N_m3u8DL-RE engine, with only non-DRM features enabled | ⏳ To do |
 | Subtitles and audio languages | Show `subtitles` / `automatic_captions` and audio tracks from the probe; `--sub-langs`, `--embed-subs` | ✅ Built: subtitle chips (normal first, automatic captions from a list), embedded or .srt (setting), audio language select (`ba[language=…]` with a fallback). Arguments checked against yt-dlp 2026.03.17 on a public HLS stream |

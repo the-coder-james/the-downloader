@@ -147,6 +147,8 @@ export interface JobInfo {
   /** A live stream, recorded until stopped. */
   live: boolean;
   recordingSince: number | null;
+  /** Saved from the page's own copy: can't be retried. */
+  blob?: boolean;
 }
 
 export interface DownloadRequest {
@@ -186,6 +188,10 @@ export interface PickedVideo {
   height: number | null;
   duration: number | null;
   candidates: DetectedMedia[];
+  /** The page holds the video as one file: it can be saved from the page. */
+  blobUrl?: string | null;
+  /** The tab it was picked in. */
+  tab?: string | null;
 }
 
 export interface Tab {
@@ -274,6 +280,8 @@ export const api = {
   startDownload: (request: DownloadRequest) => invoke<JobInfo>("start_download", { request }),
   startDownloads: (requests: DownloadRequest[]) => invoke<JobInfo[]>("start_downloads", { requests }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
+  blobSave: (tab: string, blobUrl: string, title: string, pageUrl: string) =>
+    invoke<JobInfo>("blob_save", { tab, blobUrl, title, pageUrl }),
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   retryDownload: (id: string) => invoke<JobInfo>("retry_download", { id }),
   removeJob: (id: string) => invoke<void>("remove_job", { id }),

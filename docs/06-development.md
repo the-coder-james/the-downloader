@@ -50,6 +50,8 @@ TDL_DEV_OPEN="https://hlsjs.video-dev.org/demo/" TDL_DEV_SCENARIO=tabs npm run t
 TDL_DEV_OPEN="https://example.org/" TDL_DEV_SCENARIO=places npm run tauri dev                # history, bookmarks, suggestions
 TDL_DEV_OPEN="https://demo.unified-streaming.com/k8s/live/stable/scte35.isml/.m3u8" \
   TDL_DEV_SCENARIO=live TDL_DEV_DIR=/tmp/tdl-live npm run tauri dev                         # record 15 s of a live stream, then "Stop and save"
+TDL_DEV_OPEN="http://127.0.0.1:8765/" TDL_DEV_SCENARIO=blob TDL_DEV_DIR=/tmp/tdl-blob npm run tauri dev
+  # with a local page that plays a video from a Blob and presses Alt+Shift+D itself: saves it from the page
 ```
 
 The app log then shows each scenario step, each layout change and where each tab was placed ("tab-1 shown at 224,110 612x606"). Expected: the tab hides when the dialog opens or another view is shown, and comes back afterwards. These hooks are ignored in release builds.
@@ -95,7 +97,7 @@ The app log then shows each scenario step, each layout change and where each tab
 
 | Area | Tests |
 |---|---|
-| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation |
+| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin |
 | UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
@@ -103,6 +105,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection |
+| `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
 | `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
 | `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
 | `errors.rs` | Advice for 11 real yt-dlp error lines; unknown errors pass through |
@@ -136,6 +139,7 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] Paste a YouTube or Vimeo page (with Deno installed) → title and thumbnail → "Audio only" gives an MP3.
 - [ ] A video with subtitles → choose two languages → the file has two subtitle tracks (or two .srt files with "Save them as .srt files"). A video with several audio tracks → "Audio language" → that track plays.
 - [ ] A playlist link → the list appears within seconds → untick some → "Download N videos" → they queue into a folder named after the playlist.
+- [ ] A page that plays a video from a Blob (see the blob scenario's test page) → pick it → "Save it from the page" → the file appears as "<title> [blob].mp4" and plays.
 - [ ] A live stream → "Recording live" with time and size rising → "Stop and save" → a playable file. Cancel on another live stream → no `ffmpeg` left running (Activity Monitor / Task Manager).
 - [ ] A nonsense URL → readable error and "Open in the browser".
 - [ ] Cancel a running download → status Cancelled; Retry restarts it with the same quality.

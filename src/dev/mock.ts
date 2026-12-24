@@ -146,6 +146,7 @@ export function installMock() {
         await new Promise((r) => setTimeout(r, 600));
         return (args as { request: { url: string } }).request.url.includes("/playlist/") ? playlistProbe : probe;
       }
+      case "blob_save": return { ...jobs[0], id: "blob-1", blob: true, title: (args as { title: string }).title };
       case "start_downloads": return (args as { requests: unknown[] }).requests.map((_, i) => ({ ...jobs[0], id: `new-${i}` }));
       case "browser_state": return browserSnap;
       case "browser_open": case "browser_navigate": case "browser_new_tab": return page;
@@ -188,6 +189,7 @@ export async function applyPreviewParams() {
       picked: {
         pageUrl: page, pageTitle: "Sunset timelapse over the bay", frameUrl: page, directUrl: null,
         isBlob: true, width: 1920, height: 1080, duration: 754, candidates: detected,
+        ...(q.get("pick") === "blob" ? { blobUrl: "blob:https://videos.example.com/7d1e0c55-8d2b-4c1a-9f3e-2a6b8c0d1e2f", tab: "tab-1" } : {}),
       },
     });
   }

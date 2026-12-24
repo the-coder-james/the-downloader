@@ -27,6 +27,7 @@
     "allow-open-logs",
     "allow-cancel-download",
     "allow-stop-recording",
+    "allow-blob-save",
     "allow-list-jobs",
     "allow-clear-finished",
     "allow-browser-state",

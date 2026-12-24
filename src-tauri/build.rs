@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "retry_download",
     "cancel_download",
     "stop_recording",
+    "blob_save",
     "remove_job",
     "list_jobs",
     "clear_finished",
@@ -47,6 +48,8 @@ const COMMANDS: &[&str] = &[
     "update_filter_lists",
     // browser window (remote pages)
     "report_media",
+    "blob_chunk",
+    "blob_done",
     "page_config",
 ];
 

@@ -7,6 +7,9 @@
 //   * <video>/<audio> elements and their real (non-blob) sources;
 //   * MediaSource-backed "blob:" videos, which are fed from those manifests;
 //   * EME (DRM) use, so the app can warn that a video may be protected.
+// When the user asks the app to save a video the page holds as one whole
+// Blob, the frame that made it sends the bytes (see pullBlob below and
+// src-tauri/src/blobsave.rs, which checks everything it receives).
 // It also draws a "Download this video" button over videos the pointer is on,
 // and Alt+Shift+D picks the largest visible video from the keyboard.
 //
@@ -159,15 +162,111 @@
 
   // ---- blob: and MediaSource ----
   var blobKinds = new Map();
+  // Weak, so a Blob the page lets go of can still be freed.
+  var blobRefs = new Map();
   var nativeCreateObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (obj) {
     var u = nativeCreateObjectURL.apply(this, arguments);
     try {
       if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource) blobKinds.set(u, 'mse');
-      else if (obj instanceof Blob && /^(video|audio)\//.test(obj.type)) blobKinds.set(u, 'blob');
+      else if (obj instanceof Blob && /^(video|audio)\//.test(obj.type)) {
+        blobKinds.set(u, 'blob');
+        if (typeof WeakRef === 'function') blobRefs.set(u, new WeakRef(obj));
+      }
     } catch (_) {}
     return u;
   };
+
+  // ---- saving a whole-file blob, when the user asked the app to ----
+  var CHUNK = 4 * 1024 * 1024;
+  function pullBlob(token, url) {
+    if (typeof token !== 'string' || blobKinds.get(url) !== 'blob') return; // not made in this frame
+    var t = window.__TAURI_INTERNALS__;
+    if (!t || typeof t.invoke !== 'function') return;
+    var ref = blobRefs.get(url);
+    var held = ref ? ref.deref() : null;
+    // The page may have revoked the URL; the Blob itself still works.
+    var get = held
+      ? Promise.resolve(held)
+      : fetch(url).then(function (r) {
+          return r.blob();
+        });
+    get
+      .then(function (blob) {
+        var size = blob.size;
+        var off = 0;
+        function next() {
+          if (off >= size) return invoke('blob_done', { token: token, size: size, error: null });
+          var end = Math.min(off + CHUNK, size);
+          return blob
+            .slice(off, end)
+            .arrayBuffer()
+            .then(function (buf) {
+              var headers = { 'Tdl-Token': token, 'Tdl-Offset': String(off) };
+              if (off === 0) headers['Tdl-Total'] = String(size);
+              return t.invoke('blob_chunk', buf, { headers: headers });
+            })
+            .then(function () {
+              off = end;
+              return next();
+            });
+        }
+        return next();
+      })
+      .catch(function (e) {
+        var why = String((e && e.message) || e).slice(0, 200);
+        invoke('blob_done', { token: token, size: 0, error: why }).catch(function () {});
+      });
+  }
+  // Passes the request to the frames that could have made the blob. A blob:
+  // URL carries its creator's origin, and postMessage with that targetOrigin
+  // is only delivered to frames of that origin, so other frames on the page
+  // (ads, widgets) never see the token. The whole frame tree is walked from
+  // the top: frames/length are readable across origins.
+  function relayPull(data) {
+    var origin;
+    try {
+      origin = new URL(String(data.url).slice(5)).origin;
+    } catch (_) {
+      return;
+    }
+    if (!/^https?:\/\//.test(origin)) return;
+    (function walk(w, depth) {
+      if (depth > 8) return;
+      for (var i = 0; i < w.frames.length; i++) {
+        var f = null;
+        try {
+          f = w.frames[i];
+          f.postMessage({ __tdl: TOKEN, pull: data }, origin);
+        } catch (_) {}
+        if (f) {
+          try {
+            walk(f, depth + 1);
+          } catch (_) {}
+        }
+      }
+    })(window, 0);
+  }
+  if (isTop) {
+    // The app calls this (webview.eval) after the user chose "Save".
+    Object.defineProperty(window, '__tdlPull', {
+      value: function (token, url) {
+        pullBlob(token, url);
+        relayPull({ token: token, url: url });
+      }
+    });
+  } else {
+    window.addEventListener(
+      'message',
+      function (e) {
+        var d = e.data;
+        if (!d || d.__tdl !== TOKEN || !d.pull || e.source !== window.top) return;
+        e.stopImmediatePropagation();
+        pullBlob(d.pull.token, d.pull.url);
+      },
+      true
+    );
+  }
 
   // ---- DRM (EME): only noted, never touched ----
   if (navigator.requestMediaKeySystemAccess) {
@@ -361,6 +460,7 @@
       url: isBlob || !src ? null : absolute(src),
       isBlob: isBlob,
       mime: isBlob ? blobKinds.get(src) || null : null,
+      blobUrl: isBlob && blobKinds.get(src) === 'blob' ? src : null,
       title: document.title || null,
       candidates: recent.slice(-30),
       width: v.videoWidth || null,
