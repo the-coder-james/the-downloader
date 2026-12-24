@@ -142,9 +142,9 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `commands.rs` | Every `#[tauri::command]`: input cleaning, which window may call what |
 | `state.rs` | `AppState`: settings, jobs, download slots (`Slots`, a limiter whose size can change at run time), found media, blocker, proxy port, page info |
 | `settings.rs` | `Settings` (camelCase JSON in the app config folder), `sanitize()` |
-| `tools.rs` | Finding yt-dlp, ffmpeg and deno (custom path → app's copy → `PATH` → known folders), versions, child `PATH` |
-| `ytdlp.rs` | Probe (`-J` → `ProbeResult`, DRM filtering), format selectors, download arguments, templates |
-| `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel, part 1/2 tracking, error capture |
+| `tools.rs` | Finding yt-dlp, ffmpeg and deno (custom path → app's copy → `PATH` → known folders), versions, child `PATH`, process groups and stopping a whole process tree |
+| `ytdlp.rs` | Probe (`-J --flat-playlist` → `ProbeResult`: formats, subtitles, audio languages, or a playlist's entries; DRM filtering), format selectors (with an audio language), download arguments, templates |
+| `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel or stop-and-save (live), part 1/2 tracking, saving recordings, error capture, playlist batches and their folder names |
 | `browser.rs` | Tabs and the browser window: webview builder (proxy, profile, init script, navigation/pop-up/download policies), tab state, placement over the UI slot, zoom, SPA navigation |
 | `detect.rs` | `MediaReport` validation, `classify()` (hls/dash/mss/video/audio, segments skipped), ranking, "picked" payloads |
 | `detector.js` | The injected script (see research doc) |
@@ -164,6 +164,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `get_settings`, `save_settings` | main | Read and write settings (also reconfigures the blocker) |
 | `tool_status` | main | yt-dlp/ffmpeg/deno paths and versions |
 | `probe` | main | `yt-dlp -J` on a URL with optional referer |
+| `start_downloads` | main | Queue the videos chosen from a playlist (at most 500), optionally into a folder named after it |
+| `stop_recording` | main | End a live recording and keep it |
 | `start_download`, `retry_download`, `cancel_download`, `remove_job`, `list_jobs`, `clear_finished` | main | Job control (retry repeats the same format and referer) |
 | `open_file`, `reveal_file` | main | Open a finished download, or show it in its folder. They take a job id, never a path |
 | `install_tool`, `check_tool_updates`, `remove_tool` | main | Managed tools |
@@ -198,14 +200,20 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 The core never scrapes human-readable output. It asks yt-dlp for machine-readable lines:
 
 ```
---progress-template "download:TDLP|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.format_id)s"
+--progress-template "download:TDLP|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.format_id)s|%(info.ext)s"
 --progress-template "postprocess:TDLPP|%(progress.status)s|%(progress.postprocessor)s"
 --print "video:TDLTITLE:%(title)s"
 --print "after_move:TDLFILE:%(filepath)s"
+--print "video:TDLLIVE:%(is_live)s"      # True for a live stream (also when the probe could not tell)
+--print "video:TDLDEST:%(filename)s"     # the output path; live recordings are kept from <path>.part
 --ignore-config --no-update --newline --progress --no-simulate
 ```
 
-Missing values print as `NA`; byte counts can be floats. Both cases are handled and unit-tested. The format was checked against yt-dlp 2026.03.17 with a progressive MP4 and a public HLS test stream. `--ignore-config` keeps a user's own yt-dlp config from breaking the parsing.
+Missing values print as `NA`; byte counts can be floats. Both cases are handled and unit-tested. Subtitle files report progress too: their `ext` (`vtt`, `srt`…) tells them apart, so they don't count as a download part.
+
+Probes add `--flat-playlist --playlist-end 500`: a playlist or channel is listed in about a second instead of being resolved video by video. `--no-playlist` stays, so a `watch?v=…&list=…` link means that one video.
+
+**Live recordings.** For live HLS, yt-dlp hands the download to ffmpeg, which writes MPEG-TS into `<path>.part` and reports no progress (the app shows the size of that file instead). "Stop and save" stops the process tree and copies the `.part` into the chosen container with `ffmpeg -c copy` (kept as `.ts` if that fails). Every child process runs in its own process group on Unix (`killpg`) or is stopped with `taskkill /T` on Windows, so stopping or quitting never leaves ffmpeg recording in the background. This was a real bug before: Cancel on a live stream killed yt-dlp but not its ffmpeg. The format was checked against yt-dlp 2026.03.17 with a progressive MP4 and a public HLS test stream. `--ignore-config` keeps a user's own yt-dlp config from breaking the parsing.
 
 ## Data on disk
 

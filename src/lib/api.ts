@@ -27,6 +27,8 @@ export interface Settings {
   rememberHistory: boolean;
   /** Offer to download a copied video link when the app gets focus. */
   watchClipboard: boolean;
+  /** Subtitles inside the video file, or .srt files next to it. */
+  embedSubtitles: boolean;
 }
 
 export type ToolName = "yt-dlp" | "ffmpeg" | "deno";
@@ -72,6 +74,29 @@ export interface FormatInfo {
   protocol: string | null;
   note: string | null;
   kind: "av" | "video" | "audio";
+  language: string | null;
+}
+
+export interface PlaylistEntry {
+  url: string;
+  title: string;
+  duration: number | null;
+  thumbnail: string | null;
+}
+
+export interface Playlist {
+  /** How many the site says there are (can be more than listed). */
+  total: number | null;
+  entries: PlaylistEntry[];
+  /** Only the first 500 are listed. */
+  truncated: boolean;
+}
+
+export interface SubtitleTrack {
+  lang: string;
+  name: string | null;
+  /** Automatic captions (speech recognition or machine translation). */
+  auto: boolean;
 }
 
 export interface ProbeResult {
@@ -84,9 +109,13 @@ export interface ProbeResult {
   webpageUrl: string | null;
   uploader: string | null;
   isLive: boolean;
-  playlistCount: number | null;
+  /** Set for playlists and channels; `formats` is then empty. */
+  playlist: Playlist | null;
   drmRemoved: boolean;
   formats: FormatInfo[];
+  subtitles: SubtitleTrack[];
+  /** The site's preferred language first. */
+  audioLanguages: string[];
 }
 
 export type JobStatus = "queued" | "downloading" | "processing" | "done" | "error" | "cancelled";
@@ -115,6 +144,9 @@ export interface JobInfo {
   errorDetail: string | null;
   createdAt: number;
   finishedAt: number | null;
+  /** A live stream, recorded until stopped. */
+  live: boolean;
+  recordingSince: number | null;
 }
 
 export interface DownloadRequest {
@@ -125,6 +157,10 @@ export interface DownloadRequest {
   formatId?: string | null;
   formatNeedsAudio?: boolean;
   quality?: Quality;
+  subtitles?: string[];
+  audioLanguage?: string | null;
+  /** A folder inside the download folder, e.g. the playlist's title. */
+  subfolder?: string | null;
 }
 
 export type MediaKind = "hls" | "dash" | "mss" | "video" | "audio";
@@ -236,7 +272,9 @@ export const api = {
   probe: (url: string, referer?: string | null) =>
     invoke<ProbeResult>("probe", { request: { url, referer: referer ?? null } }),
   startDownload: (request: DownloadRequest) => invoke<JobInfo>("start_download", { request }),
+  startDownloads: (requests: DownloadRequest[]) => invoke<JobInfo[]>("start_downloads", { requests }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
+  stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   retryDownload: (id: string) => invoke<JobInfo>("retry_download", { id }),
   removeJob: (id: string) => invoke<void>("remove_job", { id }),
   listJobs: () => invoke<JobInfo[]>("list_jobs"),

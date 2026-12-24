@@ -1,4 +1,13 @@
-import type { FormatInfo, MediaKind } from "./api";
+import type { FormatInfo, MediaKind, Quality } from "./api";
+
+/** Quality choices offered for a download. */
+export const PRESETS: { value: Quality; label: string }[] = [
+  { value: "best", label: "Best" },
+  { value: "1080", label: "1080p" },
+  { value: "720", label: "720p" },
+  { value: "480", label: "480p" },
+  { value: "audio", label: "Audio only" },
+];
 
 export function bytes(n: number | null | undefined): string {
   if (n == null || !isFinite(n) || n < 0) return "";
@@ -69,7 +78,7 @@ export function formatLabel(f: FormatInfo): { main: string; detail: string } {
   if (f.kind === "audio") {
     const kbps = f.abr ?? f.tbr;
     return {
-      main: `Audio${kbps ? ` · ${Math.round(kbps)} kbps` : ""}`,
+      main: `Audio${f.language ? ` · ${languageName(f.language)}` : ""}${kbps ? ` · ${Math.round(kbps)} kbps` : ""}`,
       detail: [f.ext, shortCodec(f.acodec), f.note].filter(Boolean).join(" · "),
     };
   }
@@ -95,4 +104,20 @@ export function timeAgo(ms: number | null | undefined): string {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
+}
+
+let names: Intl.DisplayNames | null = null;
+
+/** "de" → "German", "pt-BR" → "Brazilian Portuguese", "en-orig" → "English (original)". Unknown codes stay as they are. */
+export function languageName(code: string): string {
+  const original = code.endsWith("-orig");
+  const base = original ? code.slice(0, -5) : code;
+  let name = base;
+  try {
+    names ??= new Intl.DisplayNames(undefined, { type: "language" });
+    name = names.of(base) ?? base;
+  } catch {
+    /* not a language tag the browser knows */
+  }
+  return original ? `${name} (original)` : name;
 }

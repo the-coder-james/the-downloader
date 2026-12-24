@@ -65,16 +65,18 @@ Status as of 2026-12-24, on branch `phase-2`:
 | **Clipboard watcher** (opt-in, off by default): when you switch to the app, a copied link to a video site or a media file is offered as "Download it". Read in Rust only on focus; the UI has no clipboard access | ✅ Built, link matching unit-tested. Not yet tried in the real app |
 | Manual check on Windows and Linux (child webviews, placement, HiDPI) | ⏳ To do |
 
-## Phase 3: deeper detection (≈ 4 weeks)
+## Phase 3: deeper detection (≈ 4 weeks), in progress
 
-| Case | Approach |
-|---|---|
-| `Blob` objects that hold a whole file | Read the blob in the page (`blob.stream()`) and send it in chunks over a dedicated, size-limited IPC channel to a file |
-| Segments that never appear as media URLs (WebSocket, custom fetch wrappers) | **MSE recording**: wrap `SourceBuffer.appendBuffer` and copy the appended bytes per track to disk, then mux with ffmpeg. Disabled automatically when the media element has `MediaKeys` (EME): encrypted data is never recorded |
-| Manifests yt-dlp refuses | Optional N_m3u8DL-RE engine, with only non-DRM features enabled |
-| Subtitles and audio languages | Show `subtitles` / `automatic_captions` and audio tracks from the probe; `--sub-langs`, `--embed-subs` |
-| Live streams | Record button, elapsed time, stop; `--live-from-start` where supported |
-| Playlists and channels | Show the entries, select several, queue them |
+Status as of 2026-12-24, on branch `phase-3`:
+
+| Case | Approach | Status |
+|---|---|---|
+| `Blob` objects that hold a whole file | Read the blob in the page (`blob.stream()`) and send it in chunks over a dedicated, size-limited IPC channel to a file | ⏳ To do |
+| Segments that never appear as media URLs (WebSocket, custom fetch wrappers) | **MSE recording**: wrap `SourceBuffer.appendBuffer` and copy the appended bytes per track to disk, then mux with ffmpeg. Disabled automatically when the media element has `MediaKeys` (EME): encrypted data is never recorded | ⏳ To do |
+| Manifests yt-dlp refuses | Optional N_m3u8DL-RE engine, with only non-DRM features enabled | ⏳ To do |
+| Subtitles and audio languages | Show `subtitles` / `automatic_captions` and audio tracks from the probe; `--sub-langs`, `--embed-subs` | ✅ Built: subtitle chips (normal first, automatic captions from a list), embedded or .srt (setting), audio language select (`ba[language=…]` with a fallback). Arguments checked against yt-dlp 2026.03.17 on a public HLS stream |
+| Live streams | Record button, elapsed time, stop; `--live-from-start` where supported | ✅ Built: "Recording live" with time and size, "Stop and save" (stop the process tree, remux the MPEG-TS part). Checked in the real app on macOS (`TDL_DEV_SCENARIO=live`): recognised as live, size rising, saved a playable 17 s MP4, nothing left running. Fixed on the way: Cancel left ffmpeg recording; a bare `.m3u8` link gave a hidden file name (".m3u8 …"). `--live-from-start` not yet offered |
+| Playlists and channels | Show the entries, select several, queue them | ✅ Built: flat listing (first 500), checkboxes, one quality for all, optional folder named after the playlist, one batch command |
 
 ## Phase 4: stronger protection (≈ 4 weeks, can run alongside phase 3)
 

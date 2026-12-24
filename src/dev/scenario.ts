@@ -101,3 +101,40 @@ export async function runPlacesScenario(firstUrl: string) {
     step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=live TDL_DEV_DIR=<folder>: records a live stream for a
+ * while, then "Stop and save". Saves into <folder>, and puts the download
+ * folder setting back afterwards.
+ */
+export async function runLiveScenario(liveUrl: string, dir: string) {
+  const step = (s: string) => debugLog(`live: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const job = (id: string) => useApp.getState().jobs[id];
+  const until = async (ok: () => boolean, ms: number) => {
+    for (let t = 0; t < ms && !ok(); t += 250) await wait(250);
+    return ok();
+  };
+  try {
+    useApp.setState({ view: "queue" });
+    await api.saveSettings({ ...before, downloadDir: dir });
+    step(`start recording ${liveUrl}`);
+    const started = await api.startDownload({ url: liveUrl, quality: "480" });
+    useApp.setState((s) => ({ jobs: { ...s.jobs, [started.id]: started } }));
+    const live = await until(() => !!job(started.id)?.live, 40_000);
+    step(`live=${live} status=${job(started.id)?.status} stage=${job(started.id)?.stage}`);
+    if (!live) throw new Error(`not recognised as live: ${job(started.id)?.error ?? ""}`);
+    await wait(15_000);
+    step(`recorded so far: ${job(started.id)?.downloadedBytes ?? 0} bytes`);
+    step("stop and save");
+    await api.stopRecording(started.id);
+    await until(() => ["done", "error"].includes(job(started.id)?.status ?? ""), 60_000);
+    const j = job(started.id);
+    step(`status=${j?.status} file=${j?.filePath ?? ""} error=${j?.error ?? ""}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}

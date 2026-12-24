@@ -19,6 +19,7 @@ const AXE = require.resolve("axe-core/axe.min.js");
 const SCREENS = [
   ["link (empty)", "/"],
   ["link (result)", "/?probe=1"],
+  ["link (playlist)", "/?probe=playlist"],
   ["first run", "/?setup=1"],
   ["browser (tabs)", "/?view=browser"],
   ["browser (no tabs)", "/?view=browser&empty=1"],

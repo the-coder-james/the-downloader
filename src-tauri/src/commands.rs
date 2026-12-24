@@ -12,7 +12,7 @@ use crate::jobs::{self, DownloadRequest, JobInfo};
 use crate::managed::{self, Tool};
 use crate::places::{PlacesList, Suggestion};
 use crate::settings::{self, Settings};
-use crate::state::AppState;
+use crate::state::{AppState, Stop};
 use crate::tools::{self, ToolStatus};
 use crate::ytdlp::{self, ProbeRequest, ProbeResult};
 use crate::{browser, clipboard, history};
@@ -90,6 +90,15 @@ pub fn start_download(app: AppHandle, request: DownloadRequest) -> CmdResult<Job
     jobs::start(&app, request)
 }
 
+/// Queues several downloads at once (the entries chosen from a playlist).
+#[tauri::command]
+pub fn start_downloads(app: AppHandle, requests: Vec<DownloadRequest>) -> CmdResult<Vec<JobInfo>> {
+    if requests.len() > ytdlp::MAX_PLAYLIST {
+        return Err(format!("At most {} downloads can be added at once.", ytdlp::MAX_PLAYLIST));
+    }
+    Ok(jobs::start_many(&app, requests))
+}
+
 /// Starts the same download again (same format and referer) and drops the old entry.
 #[tauri::command]
 pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<JobInfo> {
@@ -149,7 +158,21 @@ pub fn cancel_download(state: State<'_, AppState>, id: String) -> CmdResult<()> 
     let mut jobs = state.jobs.lock().unwrap();
     let job = jobs.get_mut(&id).ok_or("No such download")?;
     if let Some(tx) = job.cancel.take() {
-        let _ = tx.send(());
+        let _ = tx.send(Stop::Cancel);
+    }
+    Ok(())
+}
+
+/// Ends a live recording and keeps what was recorded.
+#[tauri::command]
+pub fn stop_recording(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let mut jobs = state.jobs.lock().unwrap();
+    let job = jobs.get_mut(&id).ok_or("No such download")?;
+    if !job.info.live {
+        return Err("Only live recordings can be stopped and kept".into());
+    }
+    if let Some(tx) = job.cancel.take() {
+        let _ = tx.send(Stop::Keep);
     }
     Ok(())
 }

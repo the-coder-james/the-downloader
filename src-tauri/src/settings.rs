@@ -40,6 +40,8 @@ pub struct Settings {
     pub remember_history: bool,
     /// When the app gets focus, offer to download a video link that was copied.
     pub watch_clipboard: bool,
+    /// Subtitles go inside the video file (true) or next to it as .srt files.
+    pub embed_subtitles: bool,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             browser_mode: if cfg!(target_os = "linux") { "window".into() } else { "embedded".into() },
             remember_history: true,
             watch_clipboard: false,
+            embed_subtitles: true,
         }
     }
 }

@@ -24,6 +24,10 @@ if (import.meta.env.DEV && "__TAURI_INTERNALS__" in window) {
     if (open && q.get("scenario") === "tabs") {
       const { runTabScenario } = await import("./dev/scenario");
       setTimeout(() => void runTabScenario(open), 1500);
+    } else if (open && q.get("scenario") === "live" && q.get("dir")) {
+      const { runLiveScenario } = await import("./dev/scenario");
+      const dir = q.get("dir")!;
+      setTimeout(() => void runLiveScenario(open, dir), 1500);
     } else if (open && q.get("scenario") === "places") {
       const { runPlacesScenario } = await import("./dev/scenario");
       setTimeout(() => void runPlacesScenario(open), 1500);

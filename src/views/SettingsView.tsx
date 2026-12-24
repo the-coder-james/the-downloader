@@ -110,6 +110,16 @@ export function SettingsView() {
           </select>
         </div>
         <div className="setting">
+          <label htmlFor="es">Subtitles</label>
+          <div>
+            <select id="es" value={draft.embedSubtitles ? "embed" : "files"} onChange={(e) => set("embedSubtitles", e.target.value === "embed")}>
+              <option value="embed">Put them inside the video file</option>
+              <option value="files">Save them as .srt files next to the video</option>
+            </select>
+            <p className="muted small">Only when you choose subtitles for a download. Audio-only downloads always get .srt files.</p>
+          </div>
+        </div>
+        <div className="setting">
           <label htmlFor="mc">Downloads at the same time</label>
           <input id="mc" type="number" min={1} max={8} value={draft.maxConcurrent} onChange={(e) => set("maxConcurrent", Number(e.target.value))} />
         </div>

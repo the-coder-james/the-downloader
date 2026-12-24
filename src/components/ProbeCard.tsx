@@ -1,17 +1,11 @@
 import { useMemo, useState } from "react";
-import { Download, Film, Music, Radio, TriangleAlert } from "lucide-react";
+import { Captions, Download, Film, Music, Radio, TriangleAlert } from "lucide-react";
 import { api, errorText, type FormatInfo, type ProbeResult, type Quality } from "../lib/api";
-import { bytes, duration, formatLabel } from "../lib/format";
+import { PRESETS, bytes, duration, formatLabel, languageName } from "../lib/format";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
+import { PlaylistCard } from "./PlaylistCard";
 
-const PRESETS: { value: Quality; label: string }[] = [
-  { value: "best", label: "Best" },
-  { value: "1080", label: "1080p" },
-  { value: "720", label: "720p" },
-  { value: "480", label: "480p" },
-  { value: "audio", label: "Audio only" },
-];
 
 interface Props {
   result: ProbeResult;
@@ -20,6 +14,11 @@ interface Props {
 
 /** Shows what yt-dlp found at a URL and lets the user pick a quality or an exact format. */
 export function ProbeCard({ result, onQueued }: Props) {
+  if (result.playlist) return <PlaylistCard result={result} playlist={result.playlist} onQueued={onQueued} />;
+  return <VideoCard result={result} onQueued={onQueued} />;
+}
+
+function VideoCard({ result, onQueued }: Props) {
   const settings = useApp((s) => s.settings);
   const notify = useApp((s) => s.notify);
   const setView = useApp((s) => s.setView);
@@ -27,6 +26,16 @@ export function ProbeCard({ result, onQueued }: Props) {
   const [formatId, setFormatId] = useState<string | null>(null);
   const [showFormats, setShowFormats] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [subs, setSubs] = useState<string[]>([]);
+  const [audioLang, setAudioLang] = useState<string>("");
+
+  const manualSubs = result.subtitles.filter((t) => !t.auto);
+  const autoSubs = result.subtitles.filter((t) => t.auto);
+  // Automatic captions picked from the list are shown as chips too.
+  const shownSubs = [...manualSubs, ...autoSubs.filter((t) => subs.includes(t.lang))];
+  const toggleSub = (lang: string) =>
+    setSubs((list) => (list.includes(lang) ? list.filter((l) => l !== lang) : [...list, lang]));
+  const subName = (t: { lang: string; name: string | null }) => t.name || languageName(t.lang);
 
   // Only offer presets the video can actually reach.
   const maxHeight = useMemo(
@@ -49,6 +58,8 @@ export function ProbeCard({ result, onQueued }: Props) {
         formatId: selected?.id ?? null,
         formatNeedsAudio: selected?.kind === "video",
         quality: selected ? undefined : quality,
+        subtitles: subs,
+        audioLanguage: audioLang || null,
       });
       notify({
         kind: "info",
@@ -84,12 +95,9 @@ export function ProbeCard({ result, onQueued }: Props) {
           <div className="chips">
             {result.isLive && (
               <span className="chip warn">
-                <Radio size={12} /> Live: records from now until you cancel
+                <Radio size={12} aria-hidden /> Live: records from now until you press "Stop and save" in Downloads
               </span>
             )}
-            {result.playlistCount ? (
-              <span className="chip">First of {result.playlistCount} videos on this page</span>
-            ) : null}
             {result.drmRemoved && (
               <span className="chip warn">
                 <TriangleAlert size={12} /> Some versions are DRM-protected and were left out
@@ -119,6 +127,76 @@ export function ProbeCard({ result, onQueued }: Props) {
           }))}
         />
       </div>
+
+      {result.audioLanguages.length > 1 && (
+        <div className="field">
+          <label className="label" htmlFor="audio-lang">Audio language</label>
+          <select
+            id="audio-lang"
+            className="inline"
+            value={audioLang}
+            onChange={(e) => setAudioLang(e.target.value)}
+            disabled={selected?.kind === "av" || selected?.kind === "audio"}
+          >
+            <option value="">Site's default ({languageName(result.audioLanguages[0])})</option>
+            {result.audioLanguages.map((l) => (
+              <option key={l} value={l}>{languageName(l)}</option>
+            ))}
+          </select>
+          {(selected?.kind === "av" || selected?.kind === "audio") && (
+            <p className="muted small">The chosen format already has its own audio.</p>
+          )}
+        </div>
+      )}
+
+      {result.subtitles.length > 0 && (
+        <div className="field">
+          <span className="label" id="subs-label">Subtitles</span>
+          <div className="chips sub-chips" role="group" aria-labelledby="subs-label">
+            {shownSubs.map((t) => (
+              <button
+                key={t.lang}
+                type="button"
+                className={`chip toggle ${subs.includes(t.lang) ? "on" : ""}`}
+                aria-pressed={subs.includes(t.lang)}
+                title={t.auto ? "Automatic captions" : undefined}
+                onClick={() => toggleSub(t.lang)}
+              >
+                <Captions size={12} aria-hidden /> {subName(t)}
+                {t.auto ? <span className="muted"> (auto)</span> : null}
+              </button>
+            ))}
+            {autoSubs.length > 0 && (
+              <select
+                aria-label="Add automatic captions"
+                className="inline small"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) toggleSub(e.target.value);
+                }}
+              >
+                <option value="">{manualSubs.length ? "Automatic captions…" : "Add automatic captions…"}</option>
+                {autoSubs
+                  .filter((t) => !subs.includes(t.lang))
+                  .map((t) => ({ t, name: subName(t) }))
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map(({ t, name }) => (
+                    <option key={t.lang} value={t.lang}>{name}</option>
+                  ))}
+              </select>
+            )}
+          </div>
+          {subs.length > 0 && (
+            <p className="muted small">
+              {quality === "audio" && !selected
+                ? "Saved as .srt files next to the audio."
+                : settings?.embedSubtitles === false
+                  ? "Saved as .srt files next to the video (Settings → Downloads)."
+                  : "Added inside the video file. You can save them as .srt files instead in Settings → Downloads."}
+            </p>
+          )}
+        </div>
+      )}
 
       {result.formats.length > 1 && (
         <div className="field">
@@ -153,6 +231,7 @@ export function ProbeCard({ result, onQueued }: Props) {
         <span className="muted small">
           Saves to {settings?.downloadDir || "your Downloads folder"}
           {selected ? ` · format ${selected.id}` : ""}
+          {subs.length ? ` · ${subs.length} subtitle${subs.length > 1 ? "s" : ""}` : ""}
         </span>
         <button className="primary" onClick={download} disabled={busy}>
           <Download size={16} /> Download

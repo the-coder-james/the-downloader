@@ -2,7 +2,7 @@
 
 A cross-platform desktop app (macOS, Windows, Linux) that downloads web videos, including the `blob:` videos most modern players use. Paste a link, or browse to the page in the built-in browser and click the video.
 
-- **Link mode**: paste a page or stream URL (`.m3u8`, `.mpd`, `.mp4`); see title, thumbnail and every format; download at a preset quality, an exact format or audio only.
+- **Link mode**: paste a page or stream URL (`.m3u8`, `.mpd`, `.mp4`); see title, thumbnail and every format; download at a preset quality, an exact format or audio only, with subtitles and a choice of audio language. Playlists and channels list their videos to pick from; live streams record until you press "Stop and save".
 - **Built-in browser**: tabs inside the app window, with found streams listed beside the page. Bookmarks, history and address suggestions. A "Download this video" button appears on any video you point at (or press Alt+Shift+D). The app finds the stream behind the `blob:` player (HLS, DASH, Smooth Streaming or a plain file) and hands it to yt-dlp.
 - **Protection**: ads, trackers, malware and phishing sites, pop-ups and drive-by downloads are blocked in the built-in browser.
 - **Downloads**: a queue with live progress, cancel, retry, open and show in folder, kept across restarts, with plain-language error messages.

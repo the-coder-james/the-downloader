@@ -24,6 +24,7 @@ const settings: Settings = {
   browserMode: "embedded",
   rememberHistory: true,
   watchClipboard: false,
+  embedSubtitles: true,
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -34,21 +35,51 @@ const detected: DetectedMedia[] = [
 ];
 
 const jobs: JobInfo[] = [
-  { id: "j1", url: page, referer: null, formatId: "hls-1080", formatNeedsAudio: false, errorDetail: null, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null },
-  { id: "j2", url: "https://example.org/talk", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null },
-  { id: "j3", url: "https://example.org/clip", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 },
-  { id: "j4", url: "https://example.org/private", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: "[generic] private: Unable to download webpage: HTTP Error 403: Forbidden", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "The site refused the download (403). The link may have expired or may need a sign-in: open the page again, play the video, and retry.", createdAt: now - 200_000, finishedAt: now - 190_000 },
+  { id: "j1", url: page, referer: null, formatId: "hls-1080", formatNeedsAudio: false, errorDetail: null, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null, live: false, recordingSince: null },
+  { id: "j0", url: "https://live.example.com/stream", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "City webcam (live)", thumbnail: null, quality: "best", status: "downloading", progress: 0, downloadedBytes: 48_300_000, totalBytes: null, speed: null, eta: null, part: 1, stage: "Recording", filePath: null, error: null, createdAt: now - 400_000, finishedAt: null, live: true, recordingSince: now - 395_000 },
+  { id: "j2", url: "https://example.org/talk", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null , live: false, recordingSince: null },
+  { id: "j3", url: "https://example.org/clip", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 , live: false, recordingSince: null },
+  { id: "j4", url: "https://example.org/private", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: "[generic] private: Unable to download webpage: HTTP Error 403: Forbidden", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "The site refused the download (403). The link may have expired or may need a sign-in: open the page again, play the video, and retry.", createdAt: now - 200_000, finishedAt: now - 190_000 , live: false, recordingSince: null },
 ];
 
 const probe: ProbeResult = {
   sourceUrl: page, referer: null, title: "Sunset timelapse over the bay", thumbnail: null, duration: 754,
-  extractor: "Generic", webpageUrl: page, uploader: "Example Studio", isLive: false, playlistCount: null, drmRemoved: false,
+  extractor: "Generic", webpageUrl: page, uploader: "Example Studio", isLive: false, playlist: null, drmRemoved: false,
   formats: [
-    { id: "hls-1080", ext: "mp4", width: 1920, height: 1080, fps: 30, vcodec: "avc1.640028", acodec: "mp4a.40.2", filesize: 231_000_000, tbr: 5000, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
-    { id: "hls-720", ext: "mp4", width: 1280, height: 720, fps: 30, vcodec: "avc1.64001f", acodec: "mp4a.40.2", filesize: 120_000_000, tbr: 2800, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
-    { id: "hls-480", ext: "mp4", width: 854, height: 480, fps: 30, vcodec: "avc1.64001e", acodec: "mp4a.40.2", filesize: 61_000_000, tbr: 1400, abr: null, protocol: "m3u8_native", note: null, kind: "av" },
-    { id: "audio-128", ext: "m4a", width: null, height: null, fps: null, vcodec: null, acodec: "mp4a.40.2", filesize: 12_000_000, tbr: 128, abr: 128, protocol: "m3u8_native", note: null, kind: "audio" },
+    { id: "hls-1080", ext: "mp4", width: 1920, height: 1080, fps: 30, vcodec: "avc1.640028", acodec: "mp4a.40.2", filesize: 231_000_000, tbr: 5000, abr: null, protocol: "m3u8_native", note: null, kind: "av", language: null },
+    { id: "hls-720", ext: "mp4", width: 1280, height: 720, fps: 30, vcodec: "avc1.64001f", acodec: "mp4a.40.2", filesize: 120_000_000, tbr: 2800, abr: null, protocol: "m3u8_native", note: null, kind: "av", language: null },
+    { id: "hls-480", ext: "mp4", width: 854, height: 480, fps: 30, vcodec: "avc1.64001e", acodec: "mp4a.40.2", filesize: 61_000_000, tbr: 1400, abr: null, protocol: "m3u8_native", note: null, kind: "av", language: null },
+    { id: "audio-128", ext: "m4a", width: null, height: null, fps: null, vcodec: null, acodec: "mp4a.40.2", filesize: 12_000_000, tbr: 128, abr: 128, protocol: "m3u8_native", note: null, kind: "audio", language: "en" },
+    { id: "audio-128-de", ext: "m4a", width: null, height: null, fps: null, vcodec: null, acodec: "mp4a.40.2", filesize: 12_000_000, tbr: 128, abr: 128, protocol: "m3u8_native", note: null, kind: "audio", language: "de" },
   ],
+  subtitles: [
+    { lang: "en", name: "English", auto: false },
+    { lang: "es", name: null, auto: false },
+    { lang: "fr", name: null, auto: true },
+    { lang: "ja", name: null, auto: true },
+  ],
+  audioLanguages: ["en", "de"],
+};
+
+const playlistProbe: ProbeResult = {
+  ...probe,
+  sourceUrl: "https://videos.example.com/playlist/nature",
+  title: "Nature timelapses",
+  duration: null,
+  extractor: "ExampleTab",
+  formats: [],
+  subtitles: [],
+  audioLanguages: [],
+  playlist: {
+    total: 640,
+    truncated: true,
+    entries: ["Sunset over the bay", "Morning fog in the valley", "Storm clouds rolling in", "Night sky over the desert", "Tide coming in", "Autumn forest, one month", "City lights at night", "Snow falling on the lake"].map((title, i) => ({
+      url: `https://videos.example.com/watch/clip-${i + 1}`,
+      title,
+      duration: 120 + i * 47,
+      thumbnail: null,
+    })),
+  },
 };
 
 const blocker: BlockerStatus = {
@@ -111,7 +142,11 @@ export function installMock() {
       case "list_jobs": return jobs;
       case "list_detected": return detected;
       case "blocker_status": return blocker;
-      case "probe": await new Promise((r) => setTimeout(r, 600)); return probe;
+      case "probe": {
+        await new Promise((r) => setTimeout(r, 600));
+        return (args as { request: { url: string } }).request.url.includes("/playlist/") ? playlistProbe : probe;
+      }
+      case "start_downloads": return (args as { requests: unknown[] }).requests.map((_, i) => ({ ...jobs[0], id: `new-${i}` }));
       case "browser_state": return browserSnap;
       case "browser_open": case "browser_navigate": case "browser_new_tab": return page;
       case "places_list": {
@@ -147,7 +182,7 @@ export async function applyPreviewParams() {
   if (view === "browser" || view === "queue" || view === "settings" || view === "download") {
     useApp.setState({ view });
   }
-  if (q.get("probe")) void useApp.getState().runProbe(page);
+  if (q.get("probe")) void useApp.getState().runProbe(q.get("probe") === "playlist" ? playlistProbe.sourceUrl : page);
   if (q.get("pick")) {
     useApp.setState({
       picked: {

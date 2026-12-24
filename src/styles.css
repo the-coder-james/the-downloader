@@ -383,3 +383,29 @@ button.danger:hover:not(:disabled) { filter: brightness(1.08); border-color: var
 .quick { max-width: 200px; font-size: 12.5px; padding: 5px 10px; }
 .quick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick svg { flex: none; }
+
+/* ---------- phase 3: subtitles and audio languages ---------- */
+select.inline { width: auto; max-width: 100%; padding: 6px 10px; }
+select.inline.small { font-size: 12.5px; padding: 4px 8px; }
+.sub-chips { align-items: center; }
+button.chip.toggle { border: 1px solid var(--border); padding: 4px 10px; font-size: 12.5px; color: var(--text); background: var(--bg-input); }
+button.chip.toggle.on { background: var(--accent-soft); border-color: var(--accent); }
+button.chip.toggle:hover:not(:disabled) { border-color: var(--text-muted); }
+button.chip.toggle.on:hover:not(:disabled) { border-color: var(--accent); }
+
+/* ---------- phase 3: playlists ---------- */
+.playlist-field { align-items: stretch; }
+.playlist-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.playlist { list-style: none; margin: 0; padding: 4px; max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-input); }
+.playlist label { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.playlist label:hover { background: var(--bg-hover); }
+.playlist input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.pl-index { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.pl-time { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* ---------- phase 3: live recordings ---------- */
+.live-dot { color: var(--bad); flex: none; animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+button.small-btn { padding: 5px 10px; font-size: 12.5px; }

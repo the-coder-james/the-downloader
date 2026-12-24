@@ -126,12 +126,65 @@ pub fn command(bin: &Path) -> tokio::process::Command {
         .env("PYTHONUTF8", "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    // Its own process group, so stop_tree() also reaches what it starts
+    // (yt-dlp runs ffmpeg for live streams; the standalone yt-dlp is itself
+    // two processes).
+    #[cfg(unix)]
+    c.process_group(0);
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Stops a process and everything it started, at once. For app exit.
+pub fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    // SAFETY: plain syscall; the group id is the child's pid (process_group(0)).
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
     #[cfg(windows)]
     {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
-    c
+}
+
+/// Stops a child and everything it started. On Unix it is asked first
+/// (SIGTERM: ffmpeg then closes its output file properly), and killed if it
+/// is still running after a few seconds.
+pub async fn stop_tree(child: &mut tokio::process::Child) {
+    let Some(pid) = child.id() else { return };
+    #[cfg(unix)]
+    {
+        // SAFETY: as in kill_tree.
+        unsafe {
+            libc::killpg(pid as libc::pid_t, libc::SIGTERM);
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        // Reap the leader first: a zombie still counts as a group member.
+        let _ = tokio::time::timeout_at(deadline, child.wait()).await;
+        // Then give the rest of the group (ffmpeg) the same time to finish.
+        // SAFETY: signal 0 only checks that the group still exists.
+        while unsafe { libc::killpg(pid as libc::pid_t, 0) } == 0 {
+            if tokio::time::Instant::now() >= deadline {
+                kill_tree(pid);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    #[cfg(windows)]
+    kill_tree(pid);
+    let _ = child.kill().await;
 }
 
 async fn version(bin: &Path, arg: &str) -> Option<String> {

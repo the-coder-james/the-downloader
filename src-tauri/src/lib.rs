@@ -65,7 +65,7 @@ pub fn run() {
 
             let saved: HashMap<String, Job> = history::load(&handle)
                 .into_iter()
-                .map(|info| (info.id.clone(), Job { info, cancel: None }))
+                .map(|info| (info.id.clone(), Job { info, cancel: None, pid: None }))
                 .collect();
             app.manage(AppState {
                 slots: Slots::new(settings.max_concurrent as usize),
@@ -90,11 +90,16 @@ pub fn run() {
             // Debug builds only: TDL_DEV_OPEN=<url> starts on the Browser view with that page.
             // TDL_DEV_SCENARIO=tabs runs a scripted tab test (src/dev/scenario.ts).
             let start = match std::env::var("TDL_DEV_OPEN").ok().filter(|_| cfg!(debug_assertions)) {
-                Some(url) => format!(
-                    "index.html?view=browser&open={}&scenario={}",
-                    url::form_urlencoded::byte_serialize(url.as_bytes()).collect::<String>(),
-                    std::env::var("TDL_DEV_SCENARIO").unwrap_or_default()
-                ),
+                // TDL_DEV_DIR: where a scenario may save downloads.
+                Some(url) => {
+                    let enc = |s: String| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+                    format!(
+                        "index.html?view=browser&open={}&scenario={}&dir={}",
+                        enc(url),
+                        enc(std::env::var("TDL_DEV_SCENARIO").unwrap_or_default()),
+                        enc(std::env::var("TDL_DEV_DIR").unwrap_or_default())
+                    )
+                }
                 None => "index.html".into(),
             };
             window.add_child(
@@ -171,8 +176,10 @@ pub fn run() {
             commands::tool_status,
             commands::probe,
             commands::start_download,
+            commands::start_downloads,
             commands::retry_download,
             commands::cancel_download,
+            commands::stop_recording,
             commands::remove_job,
             commands::list_jobs,
             commands::clear_finished,
@@ -214,6 +221,10 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.places.save_if_dirty();
+                    // Don't leave yt-dlp or its ffmpeg running (live recordings never end).
+                    for pid in state.jobs.lock().unwrap().values().filter_map(|j| j.pid) {
+                        tools::kill_tree(pid);
+                    }
                 }
             }
         });

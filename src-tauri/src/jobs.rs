@@ -1,7 +1,7 @@
 //! Download jobs: one yt-dlp process each, with progress parsed from a
 //! machine-readable progress template.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::state::{now_ms, AppState, Job};
+use crate::state::{now_ms, AppState, Job, Stop};
 use crate::{cookies, detect, errors, history, tools, ytdlp};
 
 #[derive(Deserialize, Debug, Clone)]
@@ -26,6 +26,33 @@ pub struct DownloadRequest {
     pub format_needs_audio: Option<bool>,
     /// "best", "1080", ..., or "audio". Defaults to the setting.
     pub quality: Option<String>,
+    /// Subtitle languages to save (codes from the probe). Normal subtitles
+    /// are preferred; automatic captions are used when a language has none.
+    #[serde(default)]
+    pub subtitles: Vec<String>,
+    /// Audio track language (a code from the probe), when a video has several.
+    #[serde(default)]
+    pub audio_language: Option<String>,
+    /// A folder inside the download folder (one name, no path), e.g. a playlist's title.
+    #[serde(default)]
+    pub subfolder: Option<String>,
+}
+
+/// Turns a playlist title into a safe folder name: one path component, no
+/// characters Windows refuses, no leading/trailing dots or spaces. None when
+/// nothing usable is left.
+pub fn folder_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"];
+    if trimmed.is_empty() || reserved.contains(&trimmed.to_ascii_uppercase().as_str()) {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -51,6 +78,18 @@ pub struct JobInfo {
     pub format_id: Option<String>,
     #[serde(default)]
     pub format_needs_audio: Option<bool>,
+    #[serde(default)]
+    pub subtitles: Vec<String>,
+    #[serde(default)]
+    pub audio_language: Option<String>,
+    #[serde(default)]
+    pub subfolder: Option<String>,
+    /// A live stream: recorded until stopped.
+    #[serde(default)]
+    pub live: bool,
+    /// When recording started (live streams).
+    #[serde(default)]
+    pub recording_since: Option<u64>,
     pub title: String,
     pub thumbnail: Option<String>,
     pub quality: String,
@@ -81,6 +120,11 @@ impl JobInfo {
             referer: req.referer.clone(),
             format_id: req.format_id.clone(),
             format_needs_audio: req.format_needs_audio,
+            subtitles: req.subtitles.clone(),
+            audio_language: req.audio_language.clone(),
+            subfolder: req.subfolder.clone(),
+            live: false,
+            recording_since: None,
             title: req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| req.url.clone()),
             thumbnail: req.thumbnail.clone(),
             quality: quality.to_string(),
@@ -114,6 +158,9 @@ impl JobInfo {
             format_id: self.format_id.clone(),
             format_needs_audio: self.format_needs_audio,
             quality: Some(self.quality.clone()),
+            subtitles: self.subtitles.clone(),
+            audio_language: self.audio_language.clone(),
+            subfolder: self.subfolder.clone(),
         }
     }
 
@@ -140,6 +187,20 @@ fn host(url: &str) -> String {
 
 /// Validates a request, adds the job and starts it. Shared by Download and Retry.
 pub fn start(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
+    let info = add(app, request)?;
+    history::save(app);
+    Ok(info)
+}
+
+/// Several at once (a playlist): the history is written once at the end.
+/// Returns the jobs that were added; invalid requests are skipped.
+pub fn start_many(app: &AppHandle, requests: Vec<DownloadRequest>) -> Vec<JobInfo> {
+    let added: Vec<JobInfo> = requests.into_iter().filter_map(|r| add(app, r).ok()).collect();
+    history::save(app);
+    added
+}
+
+fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     let state = app.state::<AppState>();
     let url = detect::clean_url(&request.url).ok_or("Only http:// and https:// addresses can be downloaded")?;
     let mut request = request;
@@ -147,6 +208,7 @@ pub fn start(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, Strin
     request.referer = request.referer.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
     request.title = request.title.map(|t| t.chars().take(300).collect());
     request.thumbnail = request.thumbnail.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
+    request.subfolder = request.subfolder.as_deref().and_then(folder_name);
     if let Some(q) = &request.quality {
         if !crate::settings::QUALITIES.contains(&q.as_str()) {
             request.quality = None;
@@ -157,10 +219,9 @@ pub fn start(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, Strin
     let id = uuid::Uuid::new_v4().to_string();
     let info = JobInfo::new(&id, &request, &quality);
     let (tx, rx) = oneshot::channel();
-    state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx) });
+    state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx), pid: None });
     log::info!("job {id} queued ({}, {quality})", host(&request.url));
     emit(app, &info);
-    history::save(app);
     tauri::async_runtime::spawn(run(app.clone(), id, request, rx));
     Ok(info)
 }
@@ -194,6 +255,72 @@ fn set(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) {
     }
 }
 
+fn clear_pid(app: &AppHandle, id: &str) {
+    if let Some(job) = app.state::<AppState>().jobs.lock().unwrap().get_mut(id) {
+        job.pid = None;
+    }
+}
+
+/// yt-dlp's file while it is still being written.
+fn part_path(dest: &Path) -> PathBuf {
+    let mut p = dest.as_os_str().to_owned();
+    p.push(".part");
+    PathBuf::from(p)
+}
+
+/// `dest`, or `name (2).ext`, `name (3).ext`... if it is taken.
+fn free_path(dest: &Path) -> PathBuf {
+    if !dest.exists() {
+        return dest.to_path_buf();
+    }
+    let stem = dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = dest.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..1000)
+        .map(|n| dest.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dest.to_path_buf())
+}
+
+/// Turns a stopped live recording into a finished file. yt-dlp records live
+/// streams as MPEG-TS in `<dest>.part`, which stays playable when cut off;
+/// ffmpeg copies it into the chosen container without re-encoding. Without
+/// ffmpeg, or if that fails, the recording is kept as a .ts file.
+async fn save_recording(settings: &crate::settings::Settings, dest: Option<&Path>) -> Result<PathBuf, String> {
+    let dest = dest.ok_or("The recording had not started yet, so there is nothing to keep.")?;
+    let part = part_path(dest);
+    if !part.is_file() {
+        return if dest.is_file() { Ok(dest.to_path_buf()) } else { Err("Nothing was recorded.".into()) };
+    }
+    let out = free_path(dest);
+    if let Some(ffmpeg) = tools::ffmpeg(settings) {
+        let result = tokio::time::timeout(
+            Duration::from_secs(30 * 60),
+            tools::command(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-n", "-i"])
+                .arg(&part)
+                .args(["-map", "0:v?", "-map", "0:a?", "-c", "copy"])
+                .arg(&out)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output(),
+        )
+        .await;
+        match result {
+            Ok(Ok(o)) if o.status.success() && out.is_file() => {
+                let _ = std::fs::remove_file(&part);
+                return Ok(out);
+            }
+            Ok(Ok(o)) => log::warn!("remuxing a recording failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Ok(Err(e)) => log::warn!("could not run ffmpeg for a recording: {e}"),
+            Err(_) => log::warn!("remuxing a recording took too long"),
+        }
+        let _ = std::fs::remove_file(&out);
+    }
+    let ts = free_path(&dest.with_extension("ts"));
+    std::fs::rename(&part, &ts).map_err(|e| format!("Could not save the recording: {e}"))?;
+    Ok(ts)
+}
+
 fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
     // yt-dlp prints "NA" for missing values and floats for some byte counts.
     if s == "NA" || s == "None" {
@@ -211,7 +338,11 @@ pub struct Progress {
     pub speed: Option<f64>,
     pub eta: Option<u64>,
     pub fragment: Option<(u64, u64)>,
+    /// A subtitle file, fetched before the video: not counted as a part.
+    pub subtitle: bool,
 }
+
+const SUBTITLE_EXTS: &[&str] = &["vtt", "srt", "ttml", "srv1", "srv2", "srv3", "json3", "ass", "ssa", "lrc", "dfxp", "sbv"];
 
 impl Progress {
     pub fn percent(&self) -> Option<f64> {
@@ -242,11 +373,12 @@ pub fn parse_progress(line: &str) -> Option<Progress> {
         speed: num(f[4]),
         eta: num(f[5]),
         fragment,
+        subtitle: f.get(9).is_some_and(|ext| SUBTITLE_EXTS.contains(&ext.trim())),
     })
 }
 
 /// Runs one job to the end. Waits for a free download slot first.
-pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: oneshot::Receiver<()>) {
+pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: oneshot::Receiver<Stop>) {
     let state = app.state::<AppState>();
     let slots = state.slots.clone();
     let slot = tokio::select! {
@@ -283,10 +415,16 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             return;
         }
     };
+    if let Some(job) = state.jobs.lock().unwrap().get_mut(&id) {
+        job.pid = child.id();
+    }
     set(&app, &id, |j| {
         j.status = JobStatus::Downloading;
         j.part = 1;
     });
+    // Where yt-dlp writes (live recordings are kept from its .part file).
+    let mut dest: Option<PathBuf> = None;
+    let mut size_tick = tokio::time::interval(Duration::from_secs(1));
 
     let (tx, mut rx) = mpsc::channel::<(bool, String)>(512);
     if let Some(out) = child.stdout.take() {
@@ -325,7 +463,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             line = rx.recv() => {
                 let Some((is_err, line)) = line else { break };
                 let line = line.trim_start_matches('\r').to_string();
-                if let Some(p) = parse_progress(&line) {
+                if let Some(p) = parse_progress(&line).filter(|p| !p.subtitle) {
                     let finished = p.status == "finished";
                     let mut force = false;
                     if finished && in_part {
@@ -367,6 +505,14 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
                     set(&app, &id, |j| {
                         if j.title == j.url && !title.is_empty() && title != "NA" { j.title = title; }
                     });
+                } else if line.trim() == "TDLLIVE:True" {
+                    set(&app, &id, |j| {
+                        j.live = true;
+                        j.recording_since.get_or_insert(now_ms());
+                        j.stage = Some("Recording".into());
+                    });
+                } else if let Some(path) = line.strip_prefix("TDLDEST:") {
+                    dest = Some(PathBuf::from(path.trim()));
                 } else if let Some(path) = line.strip_prefix("TDLFILE:") {
                     let path = path.trim().to_string();
                     set(&app, &id, |j| j.file_path = Some(path));
@@ -377,8 +523,42 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
                     if tail.len() > 20 { tail.remove(0); }
                 }
             }
-            _ = &mut cancel => {
-                let _ = child.kill().await;
+            // Live recordings report no progress: show the size recorded so far.
+            _ = size_tick.tick(), if dest.is_some() => {
+                let live = state.jobs.lock().unwrap().get(&id).is_some_and(|j| j.info.live);
+                if let (true, Some(d)) = (live, &dest) {
+                    if let Ok(meta) = std::fs::metadata(part_path(d)) {
+                        set(&app, &id, |j| j.downloaded_bytes = Some(meta.len()));
+                    }
+                }
+            }
+            stop = &mut cancel => {
+                // A dropped sender (the job was removed) also cancels.
+                let stop = stop.unwrap_or(Stop::Cancel);
+                tools::stop_tree(&mut child).await;
+                clear_pid(&app, &id);
+                if stop == Stop::Keep {
+                    set(&app, &id, |j| {
+                        j.status = JobStatus::Processing;
+                        j.stage = Some("Saving the recording".into());
+                    });
+                    let saved = save_recording(&settings, dest.as_deref()).await;
+                    set(&app, &id, |j| {
+                        j.speed = None;
+                        j.eta = None;
+                        j.stage = None;
+                        match saved {
+                            Ok(path) => {
+                                j.status = JobStatus::Done;
+                                j.progress = 100.0;
+                                j.file_path = Some(path.to_string_lossy().into_owned());
+                                j.finished_at = Some(now_ms());
+                            }
+                            Err(e) => j.fail(&e),
+                        }
+                    });
+                    return;
+                }
                 set(&app, &id, |j| {
                     j.status = JobStatus::Cancelled;
                     j.speed = None;
@@ -391,6 +571,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
 
     let status = child.wait().await;
+    clear_pid(&app, &id);
     let ok = status.map(|s| s.success()).unwrap_or(false);
     let dir = PathBuf::from(&settings.download_dir);
     let raw_error = if !dir.is_dir() {
@@ -440,6 +621,99 @@ mod tests {
         let p = parse_progress("TDLP|downloading|1024.0|2048.0|NA|NA|NA|NA|NA|x").unwrap();
         assert_eq!(p.downloaded, Some(1024));
         assert_eq!(p.percent(), Some(50.0));
+    }
+
+    fn temp_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tdl-jobs-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn free_names_for_recordings() {
+        let d = temp_dir();
+        let dest = d.join("Live [x].mp4");
+        assert_eq!(part_path(&dest), d.join("Live [x].mp4.part"));
+        assert_eq!(free_path(&dest), dest);
+        std::fs::write(&dest, b"taken").unwrap();
+        assert_eq!(free_path(&dest), d.join("Live [x] (2).mp4"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A cut-off live recording (MPEG-TS in a .part file) becomes an MP4.
+    /// Needs ffmpeg on PATH; skipped without it.
+    #[tokio::test]
+    async fn saves_a_stopped_recording() {
+        let settings = crate::settings::Settings::default();
+        let Some(ffmpeg) = tools::ffmpeg(&settings) else {
+            eprintln!("ffmpeg not found; skipping");
+            return;
+        };
+        let d = temp_dir();
+        let dest = d.join("Live [x].mp4");
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10"])
+            .args(["-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-c:a", "aac", "-f", "mpegts"])
+            .arg(part_path(&dest))
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("this ffmpeg can't make the test file; skipping");
+            return;
+        }
+        let saved = save_recording(&settings, Some(&dest)).await.unwrap();
+        assert_eq!(saved, dest);
+        assert!(dest.is_file());
+        assert!(!part_path(&dest).exists(), "the .part file is removed");
+        assert!(save_recording(&settings, None).await.is_err());
+        assert!(save_recording(&settings, Some(&d.join("never.mp4"))).await.is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Stopping a download also stops what it started (yt-dlp runs ffmpeg
+    /// for live streams; before, ffmpeg kept recording after a cancel).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_reaches_grandchildren() {
+        let d = temp_dir();
+        let marker = d.join("grandchild.pid");
+        let mut child = tools::command(Path::new("/bin/sh"))
+            .arg("-c")
+            .arg(format!("sleep 30 & echo $! > '{}'; wait", marker.display()))
+            .spawn()
+            .unwrap();
+        let mut grandchild = None;
+        for _ in 0..50 {
+            if let Some(pid) = std::fs::read_to_string(&marker).ok().and_then(|s| s.trim().parse::<i32>().ok()) {
+                grandchild = Some(pid);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let grandchild = grandchild.expect("the shell started sleep");
+        tools::stop_tree(&mut child).await;
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = unsafe { libc::kill(grandchild, 0) } == 0;
+        assert!(!alive, "the grandchild was stopped too");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn playlist_folder_names_are_safe() {
+        assert_eq!(folder_name("My Mix: 2026 / best?").as_deref(), Some("My Mix_ 2026 _ best_"));
+        assert_eq!(folder_name("../../etc").as_deref(), Some("_.._etc"));
+        assert_eq!(folder_name("..").as_deref(), None);
+        assert_eq!(folder_name("  . ").as_deref(), None);
+        assert_eq!(folder_name("con").as_deref(), None);
+        assert_eq!(folder_name("a\u{0}b").as_deref(), Some("a_b"));
+        assert_eq!(folder_name(&"x".repeat(300)).map(|s| s.len()), Some(120));
+    }
+
+    #[test]
+    fn spots_subtitle_files() {
+        assert!(parse_progress("TDLP|finished|5000|5000|NA|NA|NA|NA|NA|NA|vtt").unwrap().subtitle);
+        assert!(!parse_progress("TDLP|downloading|10|100|NA|NA|NA|NA|NA|137|mp4").unwrap().subtitle);
+        // Lines from before the ext field was added still parse.
+        assert!(!parse_progress("TDLP|downloading|10|100|NA|NA|NA|NA|NA|137").unwrap().subtitle);
     }
 
     #[test]

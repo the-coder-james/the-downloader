@@ -1,15 +1,33 @@
-import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, RotateCw, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, Radio, RotateCw, Square, Trash2, X } from "lucide-react";
 import { api, errorText, type JobInfo } from "../lib/api";
 import { bytes, duration, speed } from "../lib/format";
 import { useApp } from "../store";
 
 const ACTIVE = new Set(["queued", "downloading", "processing"]);
 
-function statusLine(j: JobInfo): string {
+/** The current time, updated every second while `on`. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [on]);
+  return now;
+}
+
+const recording = (j: JobInfo) => j.live && j.status === "downloading";
+
+function statusLine(j: JobInfo, now: number): string {
   switch (j.status) {
     case "queued":
       return "Waiting for a free slot";
     case "downloading": {
+      if (j.live) {
+        const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
+        return ["Recording live", duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
+      }
       const parts = [
         `${j.progress.toFixed(1)}%`,
         j.totalBytes ? `${bytes(j.downloadedBytes)} of ${bytes(j.totalBytes)}` : bytes(j.downloadedBytes),
@@ -35,6 +53,7 @@ export function QueueView() {
   const notify = useApp((s) => s.notify);
   const list = Object.values(jobs).sort((a, b) => b.createdAt - a.createdAt);
   const active = list.filter((j) => ACTIVE.has(j.status)).length;
+  const now = useNow(list.some(recording));
 
   async function act(fn: () => Promise<unknown>) {
     try {
@@ -87,21 +106,22 @@ export function QueueView() {
                 <div className="job-title" title={j.title}>{j.title}</div>
                 {ACTIVE.has(j.status) && (
                   <div
-                    className={`progress ${j.status === "processing" || j.status === "queued" ? "indeterminate" : ""}`}
+                    className={`progress ${j.status === "processing" || j.status === "queued" || recording(j) ? "indeterminate" : ""}`}
                     role="progressbar"
                     aria-valuemin={0}
                     aria-valuemax={100}
-                    aria-valuenow={Math.round(j.progress)}
+                    aria-valuenow={recording(j) ? undefined : Math.round(j.progress)}
                     aria-label={`Progress for ${j.title}`}
                   >
                     <span style={{ width: `${j.progress}%` }} />
                   </div>
                 )}
-                <div className={`job-status small ${j.status === "error" ? "bad wrap" : "muted"}`} title={statusLine(j)}>
+                <div className={`job-status small ${j.status === "error" ? "bad wrap" : "muted"}`} title={statusLine(j, now)}>
+                  {recording(j) && <Radio size={13} className="live-dot" aria-hidden />}
                   {j.status === "done" && <CircleCheck size={13} className="ok" />}
                   {j.status === "error" && <CircleX size={13} className="flex-none" />}
                   {j.status === "processing" && <LoaderCircle size={13} className="spin" />}
-                  {statusLine(j)}
+                  {statusLine(j, now)}
                 </div>
                 {j.status === "error" && j.errorDetail && (
                   <details className="error-detail small">
@@ -111,8 +131,18 @@ export function QueueView() {
                 )}
               </div>
               <div className="job-actions">
+                {recording(j) && (
+                  <button className="small-btn" onClick={() => act(() => api.stopRecording(j.id))} title="Stop recording and save the file">
+                    <Square size={13} aria-hidden /> Stop and save
+                  </button>
+                )}
                 {ACTIVE.has(j.status) && (
-                  <button className="icon" aria-label="Cancel" title="Cancel" onClick={() => act(() => api.cancelDownload(j.id))}>
+                  <button
+                    className="icon"
+                    aria-label={recording(j) ? "Cancel and discard the recording" : "Cancel"}
+                    title={recording(j) ? "Cancel and discard the recording" : "Cancel"}
+                    onClick={() => act(() => api.cancelDownload(j.id))}
+                  >
                     <X size={16} />
                   </button>
                 )}

@@ -11,9 +11,20 @@ use crate::detect::DetectedMedia;
 use crate::jobs::JobInfo;
 use crate::settings::Settings;
 
+/// How a running download is stopped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stop {
+    /// Throw it away.
+    Cancel,
+    /// A live recording: keep what was recorded so far.
+    Keep,
+}
+
 pub struct Job {
     pub info: JobInfo,
-    pub cancel: Option<oneshot::Sender<()>>,
+    pub cancel: Option<oneshot::Sender<Stop>>,
+    /// yt-dlp's process id while it runs (its process group on Unix).
+    pub pid: Option<u32>,
 }
 
 pub struct AppState {
