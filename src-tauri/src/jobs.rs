@@ -93,6 +93,9 @@ pub struct JobInfo {
     /// Saved from a page's in-memory file (blobsave.rs): can't be retried.
     #[serde(default)]
     pub blob: bool,
+    /// Recorded from the player (mserec.rs): can't be retried.
+    #[serde(default)]
+    pub player: bool,
     pub title: String,
     pub thumbnail: Option<String>,
     pub quality: String,
@@ -129,6 +132,7 @@ impl JobInfo {
             live: false,
             recording_since: None,
             blob: false,
+            player: false,
             title: req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| req.url.clone()),
             thumbnail: req.thumbnail.clone(),
             quality: quality.to_string(),

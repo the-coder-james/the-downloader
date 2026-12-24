@@ -153,6 +153,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `cookies.rs` | Netscape `cookies.txt` export from the browser webview, or `--cookies-from-browser` |
 | `managed.rs` | Downloads, verifies (SHA-256), installs, updates and removes the app's own yt-dlp, ffmpeg/ffprobe and Deno (ADR-0007) |
 | `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
+| `mserec.rs` | Recording from the player (ADR-0010): per-track parts from init segments, encryption refusal, limits, ffmpeg join and mux, closed-tab save, start-up cleanup of leftovers |
 | `blobsave.rs` | Whole-file blob transfers (ADR-0009): token per transfer, tab check, order and size limits, container sniffing, temporary file and final name, idle sweep |
 | `places.rs` | Bookmarks and browsing history (`places.json`): visits, titles, filtered lists, address bar suggestions. Written by a background task a few seconds after a change, and on quit |
 | `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |
@@ -181,6 +182,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `blocker_status`, `update_filter_lists` | main | Shield status, list refresh |
 | `report_media` | **browser** | Detector reports: `stream`, `element`, `picked`, `drm`, `navigated` (pushState, same origin only) |
 | `blob_save` | main | The user chose "Save it from the page": starts a transfer tied to the tab, adds the job, asks the page for the blob (ADR-0009) |
+| `mse_record_start` | main | The user chose "Record from the player": starts a recording tied to the tab, adds the job, asks the page to record (ADR-0010) |
+| `mse_chunk`, `mse_end` | **browser** | The page sends what the player appends (track, init or media, in headers), then ends: `ended`, `stopped` or `drm`. Useless without the recording's one-time token |
 | `blob_chunk`, `blob_done` | **browser** | The page sends the blob as raw chunks (token and offset in headers), then says it is done. Useless without the transfer's one-time token |
 | `page_config` | **browser** | Cosmetic CSS for the page, whether to show the button |
 

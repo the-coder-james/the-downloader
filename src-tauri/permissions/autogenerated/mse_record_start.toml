@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mse-record-start"
+description = "Enables the mse_record_start command without any pre-configured scope."
+commands.allow = ["mse_record_start"]
+
+[[permission]]
+identifier = "deny-mse-record-start"
+description = "Denies the mse_record_start command without any pre-configured scope."
+commands.deny = ["mse_record_start"]

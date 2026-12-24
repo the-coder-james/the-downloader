@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileDown, Globe, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { Circle, FileDown, Globe, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { api, errorText, type ProbeResult } from "../lib/api";
 import { KIND_LABEL, fileName, host } from "../lib/format";
 import { useApp } from "../store";
@@ -32,6 +32,7 @@ export function PickDialog() {
   const notify = useApp((s) => s.notify);
   const setView = useApp((s) => s.setView);
   const [savingBlob, setSavingBlob] = useState(false);
+  const [startingRec, setStartingRec] = useState(false);
   const [probes, setProbes] = useState<Record<string, ProbeEntry>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const userChose = useRef(false);
@@ -305,6 +306,36 @@ export function PickDialog() {
             {current && currentProbe?.result && <ProbeCard result={currentProbe.result} onQueued={close} />}
           </section>
         </div>
+
+        {picked.mseUrl && picked.tab && !drm && (
+          <footer className="pick-record">
+            <div>
+              <p><b>None of these work?</b> Record from the player instead.</p>
+              <p className="muted small">
+                The app saves what the player loads while the video plays: play it from the start and let it run.
+                It stops at the end, or when you press "Stop and save" in Downloads. Not possible for DRM-protected video.
+              </p>
+            </div>
+            <button
+              disabled={startingRec}
+              onClick={async () => {
+                setStartingRec(true);
+                try {
+                  const job = await api.mseRecordStart(picked.tab!, picked.mseUrl!, picked.pageTitle, picked.pageUrl);
+                  useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
+                  notify({ kind: "info", text: "Recording from the player. Keep the video playing.", action: { label: "View", run: () => setView("queue") } });
+                  close();
+                } catch (e) {
+                  notify({ kind: "error", text: errorText(e) });
+                } finally {
+                  setStartingRec(false);
+                }
+              }}
+            >
+              {startingRec ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Circle size={14} className="rec-dot" aria-hidden />} Record from the player
+            </button>
+          </footer>
+        )}
       </div>
     </div>
   );

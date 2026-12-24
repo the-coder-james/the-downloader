@@ -9,6 +9,7 @@ mod errors;
 mod history;
 mod jobs;
 mod managed;
+mod mserec;
 mod places;
 mod proxy;
 mod settings;
@@ -78,6 +79,7 @@ pub fn run() {
                 script_token: uuid::Uuid::new_v4().simple().to_string(),
                 browser: Mutex::new(Default::default()),
                 blob_saves: Default::default(),
+                recorders: Default::default(),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
 
@@ -124,8 +126,14 @@ pub fn run() {
 
             // Tidy the tools folder, then keep the app's own yt-dlp current.
             let app_handle = handle.clone();
+            let downloads = std::path::PathBuf::from(app.state::<AppState>().settings().download_dir);
             tauri::async_runtime::spawn(async move {
                 managed::cleanup(&app_handle);
+                // Leftovers of transfers or recordings from the last run.
+                let n = mserec::cleanup_leftovers(&downloads);
+                if n > 0 {
+                    log::info!("removed {n} unfinished transfer(s) from the last run");
+                }
                 tokio::time::sleep(Duration::from_secs(15)).await;
                 auto_update_ytdlp(&app_handle).await;
             });
@@ -148,6 +156,13 @@ pub fn run() {
                     for f in app_handle.state::<AppState>().blob_saves.sweep(blobsave::IDLE_LIMIT) {
                         jobs::set(&app_handle, &f.job_id, |j| j.fail(&f.reason));
                         history::save(&app_handle);
+                    }
+                    // A recording whose tab was closed: save what it has.
+                    let state = app_handle.state::<AppState>();
+                    for token in state.recorders.orphans(|tab| app_handle.get_webview(tab).is_some()) {
+                        if let Some(rec) = state.recorders.take(None, &token) {
+                            commands::save_player_recording(&app_handle, rec);
+                        }
                     }
                 }
             });
@@ -197,6 +212,9 @@ pub fn run() {
             commands::blob_save,
             commands::blob_chunk,
             commands::blob_done,
+            commands::mse_record_start,
+            commands::mse_chunk,
+            commands::mse_end,
             commands::remove_job,
             commands::list_jobs,
             commands::clear_finished,

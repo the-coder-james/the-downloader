@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "cancel_download",
     "stop_recording",
     "blob_save",
+    "mse_record_start",
     "remove_job",
     "list_jobs",
     "clear_finished",
@@ -50,6 +51,8 @@ const COMMANDS: &[&str] = &[
     "report_media",
     "blob_chunk",
     "blob_done",
+    "mse_chunk",
+    "mse_end",
     "page_config",
 ];
 

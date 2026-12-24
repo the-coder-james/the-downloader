@@ -43,6 +43,8 @@ pub struct AppState {
     pub places: crate::places::Places,
     /// Whole-file blobs being sent by pages (see blobsave.rs).
     pub blob_saves: crate::blobsave::Transfers,
+    /// Recordings from players (see mserec.rs).
+    pub recorders: crate::mserec::Recorders,
 }
 
 impl AppState {

@@ -79,14 +79,14 @@ pub fn file_stem(title: &str) -> String {
     if trimmed.is_empty() { "video".to_string() } else { trimmed.to_string() }
 }
 
-/// `dir/stem [blob].ext`, or with " (2)", " (3)"... if that name is taken.
-pub fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let first = dir.join(format!("{stem} [blob].{ext}"));
+/// `dir/stem [tag].ext`, or with " (2)", " (3)"... if that name is taken.
+pub fn free_name(dir: &Path, stem: &str, tag: &str, ext: &str) -> PathBuf {
+    let first = dir.join(format!("{stem} [{tag}].{ext}"));
     if !first.exists() {
         return first;
     }
     (2..1000)
-        .map(|n| dir.join(format!("{stem} [blob] ({n}).{ext}")))
+        .map(|n| dir.join(format!("{stem} [{tag}] ({n}).{ext}")))
         .find(|p| !p.exists())
         .unwrap_or(first)
 }
@@ -232,7 +232,7 @@ impl Transfers {
         if let Some(f) = t.file.take() {
             let _ = f.sync_all();
         }
-        let target = free_name(&t.dir, &t.stem, t.ext.unwrap_or("mp4"));
+        let target = free_name(&t.dir, &t.stem, "blob", t.ext.unwrap_or("mp4"));
         match std::fs::rename(&t.part, &target) {
             Ok(()) => Ok((t.job_id, target)),
             Err(e) => {
@@ -299,9 +299,9 @@ mod tests {
         assert_eq!(file_stem("../.."), "_");
         assert_eq!(file_stem("  ...  "), "video");
         let d = temp_dir();
-        assert_eq!(free_name(&d, "a", "mp4"), d.join("a [blob].mp4"));
+        assert_eq!(free_name(&d, "a", "blob", "mp4"), d.join("a [blob].mp4"));
         std::fs::write(d.join("a [blob].mp4"), b"x").unwrap();
-        assert_eq!(free_name(&d, "a", "mp4"), d.join("a [blob] (2).mp4"));
+        assert_eq!(free_name(&d, "a", "blob", "mp4"), d.join("a [blob] (2).mp4"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -108,7 +108,7 @@ pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) ->
         if !job.info.is_finished() {
             return Err("This download is still running".into());
         }
-        if job.info.blob {
+        if job.info.blob || job.info.player {
             return Err("This video came from the page itself. Open the page again and pick the video to save it.".into());
         }
         job.info.request()
@@ -158,15 +158,26 @@ pub fn reveal_file(app: AppHandle, state: State<'_, AppState>, id: String) -> Cm
 
 #[tauri::command]
 pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let blob = {
+    let (running, blob, player) = {
         let mut jobs = state.jobs.lock().unwrap();
         let job = jobs.get_mut(&id).ok_or("No such download")?;
+        // yt-dlp jobs stop through their channel.
         if let Some(tx) = job.cancel.take() {
             let _ = tx.send(Stop::Cancel);
         }
-        job.info.blob && !job.info.is_finished()
+        (!job.info.is_finished(), job.info.blob, job.info.player)
     };
-    if blob && state.blob_saves.cancel_job(&id) {
+    // Transfers from a page: stop them here and throw away what arrived.
+    let stopped = running
+        && match (blob, player) {
+            (_, true) if state.recorders.find_job(&id).is_some() => {
+                stop_player_recording(&app, &id, false);
+                true
+            }
+            (true, _) => state.blob_saves.cancel_job(&id),
+            _ => false,
+        };
+    if stopped {
         jobs::set(&app, &id, |j| {
             j.status = jobs::JobStatus::Cancelled;
             j.finished_at = Some(crate::state::now_ms());
@@ -178,16 +189,77 @@ pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -
 
 /// Ends a live recording and keeps what was recorded.
 #[tauri::command]
-pub fn stop_recording(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let mut jobs = state.jobs.lock().unwrap();
-    let job = jobs.get_mut(&id).ok_or("No such download")?;
-    if !job.info.live {
-        return Err("Only live recordings can be stopped and kept".into());
-    }
-    if let Some(tx) = job.cancel.take() {
-        let _ = tx.send(Stop::Keep);
+pub fn stop_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let player = {
+        let mut jobs = state.jobs.lock().unwrap();
+        let job = jobs.get_mut(&id).ok_or("No such download")?;
+        if !job.info.live && !job.info.player {
+            return Err("Only recordings can be stopped and kept".into());
+        }
+        if let Some(tx) = job.cancel.take() {
+            let _ = tx.send(Stop::Keep);
+        }
+        job.info.player
+    };
+    if player {
+        stop_player_recording(&app, &id, true);
     }
     Ok(())
+}
+
+/// Asks the page to stop recording; it sends what it still holds, then
+/// `mse_end`. If it doesn't answer (tab closed, page hung), the recording is
+/// saved (`keep`) or discarded after a few seconds anyway.
+fn stop_player_recording(app: &AppHandle, job_id: &str, keep: bool) {
+    let state = app.state::<AppState>();
+    let Some((token, tab)) = state.recorders.find_job(job_id) else { return };
+    if let Some(w) = app.get_webview(&tab) {
+        if let Ok(t) = serde_json::to_string(&token) {
+            let _ = w.eval(format!("window.__tdlRecordStop && window.__tdlRecordStop({t})"));
+        }
+    }
+    if !keep {
+        state.recorders.discard(&token);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        if let Some(rec) = app.state::<AppState>().recorders.take(None, &token) {
+            save_player_recording(&app, rec);
+        }
+    });
+}
+
+/// Muxes a finished player recording into one file and finishes its job.
+pub fn save_player_recording(app: &AppHandle, rec: crate::mserec::Recording) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let id = rec.job_id.clone();
+        jobs::set(&app, &id, |j| {
+            j.status = jobs::JobStatus::Processing;
+            j.stage = Some("Saving the recording".into());
+        });
+        let ffmpeg = tools::ffmpeg(&app.state::<AppState>().settings());
+        let saved = crate::mserec::save(rec, ffmpeg).await;
+        jobs::set(&app, &id, |j| {
+            j.stage = None;
+            match &saved {
+                Ok(path) => {
+                    j.status = jobs::JobStatus::Done;
+                    j.progress = 100.0;
+                    j.file_path = Some(path.to_string_lossy().into_owned());
+                    j.finished_at = Some(crate::state::now_ms());
+                }
+                Err(e) => j.fail(e),
+            }
+        });
+        match &saved {
+            Ok(_) => log::info!("job {id} done (recorded from the player)"),
+            Err(e) => log::warn!("job {id}: saving a player recording failed: {e}"),
+        }
+        history::save(&app);
+    });
 }
 
 #[tauri::command]
@@ -537,6 +609,21 @@ fn header<'a>(request: &'a tauri::ipc::Request<'_>, name: &str) -> Option<&'a st
     request.headers().get(name).and_then(|v| v.to_str().ok())
 }
 
+/// A chunk's bytes: raw normally, or a JSON array of numbers when the page's
+/// CSP made Tauri fall back to postMessage. Larger than `max` is refused.
+fn body_bytes<'a>(request: &'a tauri::ipc::Request<'_>, max: usize) -> CmdResult<std::borrow::Cow<'a, [u8]>> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.len() <= max => Ok(std::borrow::Cow::Borrowed(bytes)),
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) if items.len() <= max => items
+            .iter()
+            .map(|v| v.as_u64().filter(|n| *n <= 255).map(|n| n as u8))
+            .collect::<Option<Vec<u8>>>()
+            .map(std::borrow::Cow::Owned)
+            .ok_or_else(|| "bad chunk".to_string()),
+        _ => Err("bad chunk".into()),
+    }
+}
+
 /// One chunk of a blob, as raw bytes. Headers: `Tdl-Token`, `Tdl-Offset`,
 /// and `Tdl-Total` (the whole size) on the first chunk.
 #[tauri::command]
@@ -545,21 +632,8 @@ pub fn blob_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, 
     let token = header(&request, "tdl-token").ok_or("not allowed")?;
     let offset: u64 = header(&request, "tdl-offset").and_then(|v| v.parse().ok()).ok_or("bad offset")?;
     let total: Option<u64> = header(&request, "tdl-total").and_then(|v| v.parse().ok());
-    // Raw bytes normally; a JSON array of numbers when the page's CSP made
-    // Tauri fall back to postMessage.
-    let owned;
-    let data: &[u8] = match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
-        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) => {
-            if items.len() > crate::blobsave::MAX_CHUNK {
-                return Err("chunk too large".into());
-            }
-            owned = items.iter().map(|v| v.as_u64().filter(|n| *n <= 255).map(|n| n as u8)).collect::<Option<Vec<u8>>>().ok_or("bad chunk")?;
-            &owned
-        }
-        _ => return Err("bad chunk".into()),
-    };
-    match state.blob_saves.chunk(webview.label(), token, offset, total, data) {
+    let data = body_bytes(&request, crate::blobsave::MAX_CHUNK)?;
+    match state.blob_saves.chunk(webview.label(), token, offset, total, &data) {
         Ok(p) => {
             jobs::set(&app, &p.job_id, |j| {
                 j.downloaded_bytes = Some(p.received);
@@ -607,6 +681,105 @@ pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, t
         }
         Err(None) => Err("not allowed".into()),
     }
+}
+
+// ---------- recording from the player (mserec.rs, ADR-0010) ----------
+
+/// The user chose "Record from the player". Starts a recording tied to the
+/// tab and asks the page to send what its player appends.
+#[tauri::command]
+pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String, mse_url: String, title: String, page_url: String) -> CmdResult<JobInfo> {
+    if !browser::is_browser_label(&tab) {
+        return Err("No such tab".into());
+    }
+    let webview = app.get_webview(&tab).ok_or("The page was closed. Open it again and pick the video.")?;
+    let mse_url = detect::clean_blob_url(&mse_url).ok_or("This video can't be recorded")?;
+    let title: String = title.trim().chars().take(300).collect();
+    let page = detect::clean_url(&page_url).map(|u| u.to_string()).unwrap_or_default();
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let request = DownloadRequest {
+        url: page,
+        title: Some(if title.is_empty() { "Recording from the player".into() } else { title.clone() }),
+        thumbnail: None,
+        referer: None,
+        format_id: None,
+        format_needs_audio: None,
+        quality: Some("best".into()),
+        subtitles: vec![],
+        audio_language: None,
+        subfolder: None,
+    };
+    let mut info = JobInfo::new(&id, &request, "best");
+    info.player = true;
+    info.status = jobs::JobStatus::Downloading;
+    info.stage = Some("Recording from the player".into());
+    info.recording_since = Some(crate::state::now_ms());
+
+    let dir = std::path::PathBuf::from(state.settings().download_dir);
+    let token = state.recorders.begin(&id, &tab, &dir, &title)?;
+    state.jobs.lock().unwrap().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
+    jobs::emit(&app, &info);
+    history::save(&app);
+    log::info!("job {id}: recording from the player in tab {tab}");
+
+    let js = format!(
+        "window.__tdlRecord && window.__tdlRecord({}, {})",
+        serde_json::to_string(&token).map_err(|e| e.to_string())?,
+        serde_json::to_string(&mse_url).map_err(|e| e.to_string())?
+    );
+    if let Err(e) = webview.eval(&js) {
+        state.recorders.discard(&token);
+        let msg = format!("Could not reach the page: {e}");
+        jobs::set(&app, &id, |j| j.fail(&msg));
+        return Err(msg);
+    }
+    Ok(info)
+}
+
+/// One appended buffer, as raw bytes. Headers: `Tdl-Token`, `Tdl-Track`
+/// (0, 1...), `Tdl-Kind` ("init" or "media"), `Tdl-Mime` with an init.
+#[tauri::command]
+pub fn mse_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    from_browser(&webview)?;
+    let token = header(&request, "tdl-token").ok_or("not allowed")?;
+    let track: usize = header(&request, "tdl-track").and_then(|v| v.parse().ok()).filter(|t| *t < 64).ok_or("bad track")?;
+    let kind = match header(&request, "tdl-kind") {
+        Some("init") => crate::mserec::ChunkKind::Init,
+        Some("media") => crate::mserec::ChunkKind::Media,
+        _ => return Err("bad kind".into()),
+    };
+    let data = body_bytes(&request, crate::mserec::MAX_CHUNK)?;
+    match state.recorders.chunk(webview.label(), token, track, kind, header(&request, "tdl-mime"), &data) {
+        Ok(p) => {
+            jobs::set(&app, &p.job_id, |j| j.downloaded_bytes = Some(p.total));
+            Ok(())
+        }
+        Err(Some(f)) => {
+            log::warn!("job {}: recording refused: {}", f.job_id, f.reason);
+            jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
+            history::save(&app);
+            Err("refused".into())
+        }
+        Err(None) => Err("not allowed".into()),
+    }
+}
+
+/// The page ended the recording: "ended" (the player reached the end of
+/// the stream), "stopped" (the user stopped it), or "drm" (the video uses
+/// EME, so nothing is kept).
+#[tauri::command]
+pub fn mse_end(app: AppHandle, webview: Webview, state: State<'_, AppState>, token: String, reason: String) -> CmdResult<()> {
+    from_browser(&webview)?;
+    let rec = state.recorders.take(Some(webview.label()), &token).ok_or("not allowed")?;
+    if reason == "drm" {
+        let _ = std::fs::remove_dir_all(&rec.work);
+        jobs::set(&app, &rec.job_id, |j| j.fail(crate::mserec::DRM_REASON));
+        history::save(&app);
+        return Ok(());
+    }
+    save_player_recording(&app, rec);
+    Ok(())
 }
 
 // ---------- called by remote pages in the browser window ----------
@@ -686,6 +859,7 @@ fn report_clone(r: &MediaReport) -> MediaReport {
         height: r.height,
         duration: r.duration,
         blob_url: r.blob_url.clone(),
+        mse_url: r.mse_url.clone(),
     }
 }
 

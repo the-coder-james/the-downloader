@@ -52,6 +52,8 @@ TDL_DEV_OPEN="https://demo.unified-streaming.com/k8s/live/stable/scte35.isml/.m3
   TDL_DEV_SCENARIO=live TDL_DEV_DIR=/tmp/tdl-live npm run tauri dev                         # record 15 s of a live stream, then "Stop and save"
 TDL_DEV_OPEN="http://127.0.0.1:8765/" TDL_DEV_SCENARIO=blob TDL_DEV_DIR=/tmp/tdl-blob npm run tauri dev
   # with a local page that plays a video from a Blob and presses Alt+Shift+D itself: saves it from the page
+TDL_DEV_OPEN="http://127.0.0.1:8766/" TDL_DEV_SCENARIO=mse TDL_DEV_DIR=/tmp/tdl-mse npm run tauri dev
+  # with a local MediaSource player (separate fMP4 video and audio): records it until the player ends the stream
 ```
 
 The app log then shows each scenario step, each layout change and where each tab was placed ("tab-1 shown at 224,110 612x606"). Expected: the tab hides when the dialog opens or another view is shown, and comes back afterwards. These hooks are ignored in release builds.
@@ -97,7 +99,7 @@ The app log then shows each scenario step, each layout change and where each tab
 
 | Area | Tests |
 |---|---|
-| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin |
+| Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin; a real VP9 MediaSource in a cross-origin iframe: picked with its URL, recording sends the stored init segment first, then appends in order, ends at end of stream or on stop, an EME player is refused with no data, other origins never see the request |
 | UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
@@ -105,6 +107,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection |
+| `mserec.rs` | Init segment and encryption detection (MP4 boxes, WebM ContentEncryption), tracks and parts, every refusal (other tab, wrong token, media before init, encrypted, not a stream, skipped track, too many tracks, oversize), discard and closed tabs, start-up cleanup touches only its own leftovers; with ffmpeg, a real H.264 + AAC recording with a quality switch becomes one MP4 with both parts |
 | `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
 | `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
 | `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
@@ -140,6 +143,7 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] A video with subtitles → choose two languages → the file has two subtitle tracks (or two .srt files with "Save them as .srt files"). A video with several audio tracks → "Audio language" → that track plays.
 - [ ] A playlist link → the list appears within seconds → untick some → "Download N videos" → they queue into a folder named after the playlist.
 - [ ] A page that plays a video from a Blob (see the blob scenario's test page) → pick it → "Save it from the page" → the file appears as "<title> [blob].mp4" and plays.
+- [ ] On a site whose stream can't be found (or with every source failing), "Record from the player" → play the video to the end → "<title> [recorded].mp4" with video and audio. On a DRM site (e.g. a paid streaming service), the option is not offered, or the recording ends at once with the DRM message.
 - [ ] A live stream → "Recording live" with time and size rising → "Stop and save" → a playable file. Cancel on another live stream → no `ffmpeg` left running (Activity Monitor / Task Manager).
 - [ ] A nonsense URL → readable error and "Open in the browser".
 - [ ] Cancel a running download → status Cancelled; Retry restarts it with the same quality.

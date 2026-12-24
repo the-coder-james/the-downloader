@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "browser-remote",
-  "description": "Untrusted remote pages in the built-in browser (tabs 'tab-N' in the main window, or 'browser' in its own window). They may only report media they find, ask for cosmetic-filter CSS, and send a video file the user asked to save (blob_chunk/blob_done: only with a one-time token the app gives that tab, checked in blobsave.rs). Nothing else. The ':*' patterns cover sites on other ports: without them only the default ports match.",
+  "description": "Untrusted remote pages in the built-in browser (tabs 'tab-N' in the main window, or 'browser' in its own window). They may only report media they find, ask for cosmetic-filter CSS, and send a video file the user asked to save (blob_chunk/blob_done: only with a one-time token the app gives that tab, checked in blobsave.rs), and the player data of a recording the user started (mse_chunk/mse_end: same token rule, encrypted streams refused, checked in mserec.rs). Nothing else. The ':*' patterns cover sites on other ports: without them only the default ports match.",
   "webviews": [
     "browser",
     "tab-*"
@@ -18,6 +18,8 @@
     "allow-report-media",
     "allow-blob-chunk",
     "allow-blob-done",
+    "allow-mse-chunk",
+    "allow-mse-end",
     "allow-page-config"
   ]
 }

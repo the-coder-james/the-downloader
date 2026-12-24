@@ -170,3 +170,36 @@ export async function runBlobScenario(pageUrl: string, dir: string) {
     step("settings restored; done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=mse TDL_DEV_DIR=<folder>: opens a page whose player feeds
+ * a MediaSource and picks the video itself, then records from the player
+ * until the player ends the stream.
+ */
+export async function runMseScenario(pageUrl: string, dir: string) {
+  const step = (s: string) => debugLog(`mse: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const until = async (ok: () => boolean, ms: number) => {
+    for (let t = 0; t < ms && !ok(); t += 250) await wait(250);
+    return ok();
+  };
+  try {
+    await api.saveSettings({ ...before, downloadDir: dir });
+    step(`open ${pageUrl}`);
+    await useApp.getState().openBrowser(pageUrl);
+    const got = await until(() => !!useApp.getState().picked?.mseUrl, 30_000);
+    const picked = useApp.getState().picked;
+    step(`picked=${got} mseUrl=${picked?.mseUrl ?? ""} tab=${picked?.tab ?? ""}`);
+    if (!picked?.mseUrl || !picked.tab) throw new Error("no MediaSource pick");
+    const job = await api.mseRecordStart(picked.tab, picked.mseUrl, picked.pageTitle, picked.pageUrl);
+    useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job }, picked: null }));
+    await until(() => ["done", "error"].includes(useApp.getState().jobs[job.id]?.status ?? ""), 60_000);
+    const j = useApp.getState().jobs[job.id];
+    step(`status=${j?.status} bytes=${j?.downloadedBytes ?? 0} file=${j?.filePath ?? ""} error=${j?.error ?? ""}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}

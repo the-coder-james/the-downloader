@@ -9,6 +9,7 @@ The built-in browser visits sites that host video, and many of those are full of
 | 3. Pop-up blocking | `window.open` and `target=_blank` pop-ups and pop-unders | `browser.rs` `on_new_window` | Pop-ups (the notice has "Open it") |
 | 4. Download policy | Drive-by downloads of installers, archives and scripts | `browser.rs` `on_download` | Always on: only media is accepted, and it goes to yt-dlp |
 | 5. Cosmetic filtering | Empty ad boxes and "sponsored" blocks left on the page | `detector.js` + `cosmetic_css()` | Ads and trackers |
+| 7. Recording from the player | Recording DRM-protected video; a page sending data the user didn't ask for | `mserec.rs` + `detector.js` (ADR-0010) | Always on: only after "Record from the player"; EME players refused in the page, encrypted init segments refused in Rust; nothing encrypted is written |
 | 6. Saving from the page | A page sending data the user didn't ask for, or a non-media file | `blobsave.rs` (ADR-0009) | Always on: only after "Save it from the page", one token per transfer, media containers only, size and order checked |
 
 ## How host blocking works

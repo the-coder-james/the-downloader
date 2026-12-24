@@ -17,7 +17,7 @@ function useNow(on: boolean): number {
   return now;
 }
 
-const recording = (j: JobInfo) => j.live && j.status === "downloading";
+const recording = (j: JobInfo) => (j.live || !!j.player) && j.status === "downloading";
 
 function statusLine(j: JobInfo, now: number): string {
   switch (j.status) {
@@ -28,6 +28,10 @@ function statusLine(j: JobInfo, now: number): string {
         return ["From the page", j.totalBytes ? `${j.progress.toFixed(0)}%` : "", j.totalBytes ? `${bytes(j.downloadedBytes)} of ${bytes(j.totalBytes)}` : bytes(j.downloadedBytes)]
           .filter(Boolean)
           .join(" · ");
+      }
+      if (j.player) {
+        const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
+        return ["Recording from the player · keep the video playing", duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
       }
       if (j.live) {
         const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
@@ -161,7 +165,7 @@ export function QueueView() {
                     </button>
                   </>
                 )}
-                {(j.status === "error" || j.status === "cancelled") && !j.blob && (
+                {(j.status === "error" || j.status === "cancelled") && !j.blob && !j.player && (
                   <button
                     className="icon"
                     aria-label="Retry"

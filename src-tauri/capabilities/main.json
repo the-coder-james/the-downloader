@@ -28,6 +28,7 @@
     "allow-cancel-download",
     "allow-stop-recording",
     "allow-blob-save",
+    "allow-mse-record-start",
     "allow-list-jobs",
     "allow-clear-finished",
     "allow-browser-state",

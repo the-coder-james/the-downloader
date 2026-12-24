@@ -9,7 +9,10 @@
 //   * EME (DRM) use, so the app can warn that a video may be protected.
 // When the user asks the app to save a video the page holds as one whole
 // Blob, the frame that made it sends the bytes (see pullBlob below and
-// src-tauri/src/blobsave.rs, which checks everything it receives).
+// src-tauri/src/blobsave.rs, which checks everything it receives). When the
+// user asks to record from the player, the frame copies what the player
+// appends to its SourceBuffers (see "recording from the player" below and
+// mserec.rs). Encrypted (EME) players are never recorded.
 // It also draws a "Download this video" button over videos the pointer is on,
 // and Alt+Shift+D picks the largest visible video from the keyboard.
 //
@@ -164,11 +167,15 @@
   var blobKinds = new Map();
   // Weak, so a Blob the page lets go of can still be freed.
   var blobRefs = new Map();
+  var msByUrl = new Map();
   var nativeCreateObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (obj) {
     var u = nativeCreateObjectURL.apply(this, arguments);
     try {
-      if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource) blobKinds.set(u, 'mse');
+      if (typeof MediaSource !== 'undefined' && obj instanceof MediaSource) {
+        blobKinds.set(u, 'mse');
+        if (typeof WeakRef === 'function') msByUrl.set(u, new WeakRef(obj));
+      }
       else if (obj instanceof Blob && /^(video|audio)\//.test(obj.type)) {
         blobKinds.set(u, 'blob');
         if (typeof WeakRef === 'function') blobRefs.set(u, new WeakRef(obj));
@@ -224,6 +231,9 @@
   // (ads, widgets) never see the token. The whole frame tree is walked from
   // the top: frames/length are readable across origins.
   function relayPull(data) {
+    relay('pull', data);
+  }
+  function relay(type, data) {
     var origin;
     try {
       origin = new URL(String(data.url).slice(5)).origin;
@@ -237,7 +247,9 @@
         var f = null;
         try {
           f = w.frames[i];
-          f.postMessage({ __tdl: TOKEN, pull: data }, origin);
+          var message = { __tdl: TOKEN };
+          message[type] = data;
+          f.postMessage(message, origin);
         } catch (_) {}
         if (f) {
           try {
@@ -247,12 +259,167 @@
       }
     })(window, 0);
   }
+  // ---- recording from the player (MediaSource / SourceBuffer) ----
+  // Every SourceBuffer's track number and latest initialization segment are
+  // kept (a few KB), so a recording can start mid-stream. Appended data is
+  // only copied while the user records.
+  var sbInfo = new WeakMap(); // SourceBuffer -> { ms, mime, index, init }
+  var msBuffers = new WeakMap(); // MediaSource -> [SourceBuffer]
+  var recordings = [];
+  var RECORD_CHUNK = 8 * 1024 * 1024;
+
+  [window.MediaSource, window.ManagedMediaSource].forEach(function (C) {
+    if (!C || !C.prototype || typeof C.prototype.addSourceBuffer !== 'function' || C.prototype.addSourceBuffer.__tdl) return;
+    var original = C.prototype.addSourceBuffer;
+    var wrapped = function (mime) {
+      var sb = original.apply(this, arguments);
+      try {
+        var list = msBuffers.get(this) || [];
+        list.push(sb);
+        msBuffers.set(this, list);
+        var clean = String(mime).replace(/[^\x20-\x7e]/g, '').slice(0, 120);
+        sbInfo.set(sb, { ms: this, mime: clean, index: list.length - 1, init: null });
+      } catch (_) {}
+      return sb;
+    };
+    wrapped.__tdl = true;
+    C.prototype.addSourceBuffer = wrapped;
+  });
+
+  function bytesOf(data) {
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    return null;
+  }
+  function looksLikeInit(u) {
+    if (u.length >= 8) {
+      var t = String.fromCharCode(u[4], u[5], u[6], u[7]);
+      if (t === 'ftyp' || t === 'moov') return true;
+    }
+    return u.length >= 4 && u[0] === 0x1a && u[1] === 0x45 && u[2] === 0xdf && u[3] === 0xa3;
+  }
+
+  if (window.SourceBuffer && typeof SourceBuffer.prototype.appendBuffer === 'function' && !SourceBuffer.prototype.appendBuffer.__tdl) {
+    var nativeAppend = SourceBuffer.prototype.appendBuffer;
+    var wrappedAppend = function (data) {
+      // The player's own call first: if it throws, nothing is recorded.
+      var result = nativeAppend.apply(this, arguments);
+      try {
+        var info = sbInfo.get(this);
+        var u = info && bytesOf(data);
+        if (u && u.length) {
+          var init = looksLikeInit(u);
+          if (init) info.init = u.slice();
+          for (var i = 0; i < recordings.length; i++) {
+            var rec = recordings[i];
+            if (rec.active && rec.ms === info.ms) rec.push(info, init ? 'init' : 'media', u.slice());
+          }
+        }
+      } catch (_) {}
+      return result;
+    };
+    wrappedAppend.__tdl = true;
+    SourceBuffer.prototype.appendBuffer = wrappedAppend;
+  }
+
+  function elementFor(url) {
+    var els = allVideos().concat(Array.prototype.slice.call(document.getElementsByTagName('audio')));
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].src === url || els[i].currentSrc === url) return els[i];
+    }
+    return null;
+  }
+
+  function sendChunk(token, info, kind, bytes) {
+    var headers = { 'Tdl-Token': token, 'Tdl-Track': String(info.index), 'Tdl-Kind': kind };
+    if (kind === 'init') headers['Tdl-Mime'] = info.mime;
+    return window.__TAURI_INTERNALS__.invoke('mse_chunk', bytes, { headers: headers });
+  }
+
+  function startRecording(token, url) {
+    if (typeof token !== 'string' || blobKinds.get(url) !== 'mse') return; // not made in this frame
+    var ref = msByUrl.get(url);
+    var ms = ref ? ref.deref() : null;
+    if (!ms || !window.__TAURI_INTERNALS__) return;
+    var el = elementFor(url);
+    if (el && el.mediaKeys) {
+      // EME: the stream is encrypted. Never recorded.
+      invoke('mse_end', { token: token, reason: 'drm' }).catch(function () {});
+      return;
+    }
+    var rec = { token: token, ms: ms, active: true, chain: Promise.resolve() };
+    rec.push = function (info, kind, bytes) {
+      // In order, one at a time; big media appends are split.
+      var pieces = [];
+      if (kind === 'init' || bytes.length <= RECORD_CHUNK) pieces.push(bytes);
+      else for (var off = 0; off < bytes.length; off += RECORD_CHUNK) pieces.push(bytes.subarray(off, off + RECORD_CHUNK));
+      pieces.forEach(function (piece) {
+        rec.chain = rec.chain.then(function () {
+          if (rec.failed) return;
+          return sendChunk(token, info, kind, piece).catch(function () {
+            // Refused (the app ended it, e.g. an encrypted stream): stop.
+            rec.failed = true;
+            rec.active = false;
+          });
+        });
+      });
+    };
+    recordings.push(rec);
+    // What the player already set up: each track's current init segment.
+    (msBuffers.get(ms) || []).forEach(function (sb) {
+      var info = sbInfo.get(sb);
+      if (info && info.init) rec.push(info, 'init', info.init);
+    });
+    // The player appended everything there is: done.
+    ms.addEventListener('sourceended', function () {
+      endRecording(rec, 'ended');
+    });
+    if (el) {
+      el.addEventListener('encrypted', function () {
+        endRecording(rec, 'drm');
+      });
+    }
+  }
+
+  function endRecording(rec, reason) {
+    if (rec.ended) return;
+    rec.ended = true;
+    rec.active = false;
+    recordings = recordings.filter(function (r) {
+      return r !== rec;
+    });
+    rec.chain.then(function () {
+      if (!rec.failed) invoke('mse_end', { token: rec.token, reason: reason }).catch(function () {});
+    });
+  }
+
+  function stopRecording(token) {
+    recordings.slice().forEach(function (r) {
+      if (r.token === token) endRecording(r, 'stopped');
+    });
+  }
+
   if (isTop) {
-    // The app calls this (webview.eval) after the user chose "Save".
+    // The app calls these (webview.eval) after the user chose "Save" or
+    // "Record from the player", or pressed "Stop and save".
+    var recordUrls = {};
     Object.defineProperty(window, '__tdlPull', {
       value: function (token, url) {
         pullBlob(token, url);
         relayPull({ token: token, url: url });
+      }
+    });
+    Object.defineProperty(window, '__tdlRecord', {
+      value: function (token, url) {
+        recordUrls[token] = url;
+        startRecording(token, url);
+        relay('record', { token: token, url: url });
+      }
+    });
+    Object.defineProperty(window, '__tdlRecordStop', {
+      value: function (token) {
+        stopRecording(token);
+        if (recordUrls[token]) relay('recordStop', { token: token, url: recordUrls[token] });
       }
     });
   } else {
@@ -260,9 +427,12 @@
       'message',
       function (e) {
         var d = e.data;
-        if (!d || d.__tdl !== TOKEN || !d.pull || e.source !== window.top) return;
+        if (!d || d.__tdl !== TOKEN || e.source !== window.top) return;
+        if (d.pull) pullBlob(d.pull.token, d.pull.url);
+        else if (d.record) startRecording(d.record.token, d.record.url);
+        else if (d.recordStop) stopRecording(d.recordStop.token);
+        else return;
         e.stopImmediatePropagation();
-        pullBlob(d.pull.token, d.pull.url);
       },
       true
     );
@@ -461,6 +631,7 @@
       isBlob: isBlob,
       mime: isBlob ? blobKinds.get(src) || null : null,
       blobUrl: isBlob && blobKinds.get(src) === 'blob' ? src : null,
+      mseUrl: isBlob && blobKinds.get(src) === 'mse' ? src : null,
       title: document.title || null,
       candidates: recent.slice(-30),
       width: v.videoWidth || null,

@@ -241,6 +241,7 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
                         duration: None,
                         candidates: vec![],
                         blob_url: None,
+                        mse_url: None,
                         tab: Some(webview.label().to_string()),
                     };
                     let _ = download_app.emit_to("main", "media-picked", picked);

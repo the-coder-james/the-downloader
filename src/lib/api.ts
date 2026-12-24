@@ -149,6 +149,8 @@ export interface JobInfo {
   recordingSince: number | null;
   /** Saved from the page's own copy: can't be retried. */
   blob?: boolean;
+  /** Recorded from the player: can't be retried. */
+  player?: boolean;
 }
 
 export interface DownloadRequest {
@@ -190,6 +192,8 @@ export interface PickedVideo {
   candidates: DetectedMedia[];
   /** The page holds the video as one file: it can be saved from the page. */
   blobUrl?: string | null;
+  /** The video plays from a MediaSource: it can be recorded from the player. */
+  mseUrl?: string | null;
   /** The tab it was picked in. */
   tab?: string | null;
 }
@@ -282,6 +286,8 @@ export const api = {
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
   blobSave: (tab: string, blobUrl: string, title: string, pageUrl: string) =>
     invoke<JobInfo>("blob_save", { tab, blobUrl, title, pageUrl }),
+  mseRecordStart: (tab: string, mseUrl: string, title: string, pageUrl: string) =>
+    invoke<JobInfo>("mse_record_start", { tab, mseUrl, title, pageUrl }),
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   retryDownload: (id: string) => invoke<JobInfo>("retry_download", { id }),
   removeJob: (id: string) => invoke<void>("remove_job", { id }),

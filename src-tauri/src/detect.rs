@@ -41,6 +41,9 @@ pub struct MediaReport {
     /// The `blob:` URL of a whole-file Blob the clicked video plays (mime "blob").
     #[serde(default)]
     pub blob_url: Option<String>,
+    /// The `blob:` URL of the MediaSource the clicked video plays (mime "mse").
+    #[serde(default)]
+    pub mse_url: Option<String>,
 }
 
 /// A `blob:http(s)://…` URL of a reasonable length with no odd characters.
@@ -68,6 +71,9 @@ pub struct PickedVideo {
     /// Set when the video plays a whole file the page holds: it can be saved
     /// from the page itself (see blobsave.rs).
     pub blob_url: Option<String>,
+    /// Set when the video plays from a MediaSource: it can be recorded from
+    /// the player (see mserec.rs).
+    pub mse_url: Option<String>,
     /// The tab it was picked in.
     pub tab: Option<String>,
 }
@@ -226,6 +232,11 @@ pub fn picked(
             .as_deref()
             .filter(|_| report.mime.as_deref() == Some("blob"))
             .and_then(clean_blob_url),
+        mse_url: report
+            .mse_url
+            .as_deref()
+            .filter(|_| report.mime.as_deref() == Some("mse"))
+            .and_then(clean_blob_url),
         tab: None,
     }
 }
@@ -286,6 +297,7 @@ mod tests {
             height: None,
             duration: None,
             blob_url: None,
+            mse_url: None,
         };
         assert!(record(&mut list, &r, "https://x.com/", "").is_some());
         assert!(record(&mut list, &r, "https://x.com/", "").is_none());

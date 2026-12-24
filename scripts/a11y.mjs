@@ -27,6 +27,7 @@ const SCREENS = [
   ["browser (history)", "/?view=browser&panel=history"],
   ["pick dialog", "/?view=browser&pick=1"],
   ["pick dialog (blob)", "/?view=browser&pick=blob"],
+  ["pick dialog (record)", "/?view=browser&pick=mse"],
   ["downloads", "/?view=queue"],
   ["settings", "/?view=settings"],
 ];
