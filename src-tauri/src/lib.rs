@@ -10,6 +10,7 @@ mod history;
 mod jobs;
 mod managed;
 mod mserec;
+mod nre;
 mod places;
 mod proxy;
 mod settings;

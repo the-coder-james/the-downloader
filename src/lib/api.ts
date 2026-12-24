@@ -31,7 +31,7 @@ export interface Settings {
   embedSubtitles: boolean;
 }
 
-export type ToolName = "yt-dlp" | "ffmpeg" | "deno";
+export type ToolName = "yt-dlp" | "ffmpeg" | "deno" | "N_m3u8DL-RE";
 
 export interface ToolInfo {
   name: ToolName;
@@ -109,6 +109,8 @@ export interface ProbeResult {
   webpageUrl: string | null;
   uploader: string | null;
   isLive: boolean;
+  /** A live stream that can be recorded from its beginning (YouTube, Twitch, TVer). */
+  liveFromStart: boolean;
   /** Set for playlists and channels; `formats` is then empty. */
   playlist: Playlist | null;
   drmRemoved: boolean;
@@ -165,6 +167,10 @@ export interface DownloadRequest {
   audioLanguage?: string | null;
   /** A folder inside the download folder, e.g. the playlist's title. */
   subfolder?: string | null;
+  /** Record a live stream from its beginning. */
+  liveFromStart?: boolean;
+  /** "nre" to use the optional N_m3u8DL-RE engine instead of yt-dlp. */
+  engine?: "nre";
 }
 
 export type MediaKind = "hls" | "dash" | "mss" | "video" | "audio";

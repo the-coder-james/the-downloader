@@ -151,7 +151,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `proxy.rs` | Minimal HTTP/CONNECT proxy using tokio |
 | `blocker.rs` | Filter lists, two engines, host and URL checks, cosmetic CSS, counters, updates |
 | `cookies.rs` | Netscape `cookies.txt` export from the browser webview, or `--cookies-from-browser` |
-| `managed.rs` | Downloads, verifies (SHA-256), installs, updates and removes the app's own yt-dlp, ffmpeg/ffprobe and Deno (ADR-0007) |
+| `managed.rs` | Downloads, verifies (SHA-256), installs, updates and removes the app's own yt-dlp, ffmpeg/ffprobe, Deno and (on request) N_m3u8DL-RE (ADR-0007, ADR-0011) |
+| `nre.rs` | The optional second engine (ADR-0011): manifest DRM check (DASH, Smooth, HLS key formats, first media playlists), command line without any decryption options, progress from its redrawn console line, result and error text |
 | `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
 | `mserec.rs` | Recording from the player (ADR-0010): per-track parts from init segments, encryption refusal, limits, ffmpeg join and mux, closed-tab save, start-up cleanup of leftovers |
 | `blobsave.rs` | Whole-file blob transfers (ADR-0009): token per transfer, tab check, order and size limits, container sniffing, temporary file and final name, idle sweep |

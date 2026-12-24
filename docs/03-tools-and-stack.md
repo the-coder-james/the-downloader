@@ -29,6 +29,7 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | **yt-dlp** | Yes | Official standalone binary from the yt-dlp GitHub release, checked against `SHA2-256SUMS`; updated weekly |
 | **ffmpeg + ffprobe** | Yes (merging, audio conversion) | Windows/Linux: yt-dlp's FFmpeg-Builds (GPL), checked against `checksums.sha256`. macOS: Martin Riedl's release builds, checked against each file's `.sha256` |
 | **Deno** | Recommended (YouTube) | Official Deno GitHub release, checked against `.sha256sum` |
+| **N_m3u8DL-RE** | Optional, on request (ADR-0011) | Latest GitHub release looked up through the GitHub API, checked against the SHA-256 digest GitHub publishes for the file |
 | N_m3u8DL-RE | Optional | Phase 3: second engine for difficult manifests |
 | aria2c | Optional | Phase 3: faster large single files |
 

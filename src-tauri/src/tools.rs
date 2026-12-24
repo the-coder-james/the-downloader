@@ -118,6 +118,11 @@ pub fn ffmpeg(s: &Settings) -> Option<PathBuf> {
     find("ffmpeg", &s.ffmpeg_path)
 }
 
+/// The optional N_m3u8DL-RE engine.
+pub fn nre() -> Option<PathBuf> {
+    find("N_m3u8DL-RE", "")
+}
+
 /// A tokio command with the settings every child process needs.
 pub fn command(bin: &Path) -> tokio::process::Command {
     let mut c = tokio::process::Command::new(bin);
@@ -203,6 +208,8 @@ async fn version(bin: &Path, arg: &str) -> Option<String> {
         // Some builds append a vendor: "9.1-https://www.martin-riedl.de".
         ["ffmpeg", "version", v, ..] => v.split("-http").next().unwrap_or(v).to_string(),
         ["deno", v, ..] => v.to_string(),
+        // N_m3u8DL-RE: "0.6.0+df70f0b3..."
+        [v] if v.contains('+') && v.chars().next().is_some_and(|c| c.is_ascii_digit()) => v.split('+').next().unwrap_or(v).to_string(),
         _ => line,
     };
     Some(short)
@@ -239,10 +246,11 @@ pub struct ToolStatus {
 }
 
 pub async fn status(app: &AppHandle, s: &Settings) -> ToolStatus {
-    let specs: [(Tool, &str, bool, &str); 3] = [
+    let specs: [(Tool, &str, bool, &str); 4] = [
         (Tool::YtDlp, &s.ytdlp_path, true, "Finds and downloads the video"),
         (Tool::Ffmpeg, &s.ffmpeg_path, true, "Joins video and audio, converts formats"),
         (Tool::Deno, "", false, "JavaScript runtime yt-dlp needs for YouTube"),
+        (Tool::Nre, "", false, "Optional second engine for HLS and DASH streams yt-dlp can't read"),
     ];
     let mut tools = Vec::new();
     for (tool, configured, required, purpose) in specs {

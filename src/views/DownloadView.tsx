@@ -2,7 +2,18 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Globe, Link, LoaderCircle, MousePointerClick, Search, TriangleAlert } from "lucide-react";
 import { ProbeCard } from "../components/ProbeCard";
 import { ToolsSetup } from "../components/ToolsSetup";
+import { OtherEngine, isStreamUrl } from "../components/OtherEngine";
 import { useApp } from "../store";
+
+/** "master" from ".../master.m3u8", for a title. */
+function fileNameOf(url: string): string {
+  try {
+    const last = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "video";
+    return decodeURIComponent(last).replace(/\.(m3u8|mpd)$/i, "") || "video";
+  } catch {
+    return "video";
+  }
+}
 
 export function DownloadView() {
   const probe = useApp((s) => s.probe);
@@ -81,6 +92,9 @@ export function DownloadView() {
             <button className="ghost" onClick={resetProbe}>Clear</button>
           </div>
         </div>
+      )}
+      {probe.error && isStreamUrl(probe.url) && (
+        <OtherEngine url={probe.url} referer={probe.referer} title={fileNameOf(probe.url)} onQueued={resetProbe} />
       )}
 
       {probe.result && <ProbeCard result={probe.result} onQueued={resetProbe} />}

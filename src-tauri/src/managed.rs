@@ -24,6 +24,11 @@ const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_BUILDS: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest";
 const MACOS_FFMPEG: &str = "https://ffmpeg.martin-riedl.de/redirect/latest/macos";
 const DENO: &str = "https://github.com/denoland/deno/releases/latest/download";
+/// N_m3u8DL-RE's file names carry a version and a date, so its latest
+/// release is looked up through the GitHub API, which also gives each
+/// file's SHA-256 digest.
+const NRE_LATEST: &str = "https://api.github.com/repos/nilaoda/N_m3u8DL-RE/releases/latest";
+const NRE_DOWNLOADS: &str = "https://github.com/nilaoda/N_m3u8DL-RE/releases/download/";
 
 /// How often the managed yt-dlp is checked for a new release.
 pub const YTDLP_CHECK_EVERY: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -36,16 +41,20 @@ pub enum Tool {
     Ffmpeg,
     #[serde(rename = "deno")]
     Deno,
+    /// Optional second engine for HLS/DASH streams yt-dlp can't read.
+    #[serde(rename = "N_m3u8DL-RE")]
+    Nre,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::YtDlp, Tool::Ffmpeg, Tool::Deno];
+    pub const ALL: [Tool; 4] = [Tool::YtDlp, Tool::Ffmpeg, Tool::Deno, Tool::Nre];
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::YtDlp => "yt-dlp",
             Tool::Ffmpeg => "ffmpeg",
             Tool::Deno => "deno",
+            Tool::Nre => "N_m3u8DL-RE",
         }
     }
 
@@ -59,6 +68,7 @@ impl Tool {
             Tool::YtDlp => &["yt-dlp"],
             Tool::Ffmpeg => &["ffmpeg", "ffprobe"],
             Tool::Deno => &["deno"],
+            Tool::Nre => &["N_m3u8DL-RE"],
         }
     }
 }
@@ -68,6 +78,7 @@ enum Archive {
     Raw,
     Zip,
     TarXz,
+    TarGz,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +88,8 @@ enum Checksum {
     List { file: &'static str, name: String },
     /// A file next to the asset, named like it plus this suffix.
     Sidecar(&'static str),
+    /// Already known: the digest GitHub's API gives for the release file.
+    Known(String),
 }
 
 impl Checksum {
@@ -88,6 +101,7 @@ impl Checksum {
                 None => file.to_string(),
             },
             Checksum::Sidecar(suffix) => format!("{asset_url}{suffix}"),
+            Checksum::Known(_) => String::new(),
         }
     }
 }
@@ -166,6 +180,8 @@ fn assets_for(tool: Tool, os: &str, arch: &str) -> Result<Vec<Asset>, String> {
             }
             _ => Err(unsupported(tool)),
         },
+        // Looked up when installing (nre_asset); here only whether there is a build.
+        Tool::Nre => nre_platform(os, arch).map(|_| vec![]).ok_or_else(|| unsupported(tool)),
         Tool::Deno => {
             let triple = match (os, arch) {
                 ("macos", "aarch64") => "aarch64-apple-darwin",
@@ -188,6 +204,80 @@ fn assets_for(tool: Tool, os: &str, arch: &str) -> Result<Vec<Asset>, String> {
 
 pub fn supported(tool: Tool) -> bool {
     assets(tool).is_ok()
+}
+
+/// The name N_m3u8DL-RE's release files use for this OS and CPU.
+fn nre_platform(os: &str, arch: &str) -> Option<&'static str> {
+    Some(match (os, arch) {
+        ("macos", "aarch64") => "osx-arm64",
+        ("macos", "x86_64") => "osx-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("linux", "x86_64") => "linux-x64",
+        ("windows", "aarch64") => "win-arm64",
+        ("windows", "x86_64") => "win-x64",
+        _ => return None,
+    })
+}
+
+/// Picks this platform's file from a GitHub "latest release" answer. Only a
+/// file from the project's own release downloads, with a SHA-256 digest, is
+/// accepted.
+fn pick_nre_asset(release: &serde_json::Value, platform: &str) -> Result<(Asset, String), String> {
+    let tag = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let wanted = format!("_{platform}_");
+    let assets = release.get("assets").and_then(|a| a.as_array()).ok_or("The release lists no files")?;
+    for a in assets {
+        let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        if !name.contains(&wanted) {
+            continue;
+        }
+        let archive = if name.ends_with(".tar.gz") {
+            Archive::TarGz
+        } else if name.ends_with(".zip") {
+            Archive::Zip
+        } else {
+            continue;
+        };
+        let url = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
+        if !url.starts_with(NRE_DOWNLOADS) {
+            return Err("The release file is not on the project's own download page".into());
+        }
+        let sha = a
+            .get("digest")
+            .and_then(|d| d.as_str())
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+            .ok_or("The release file has no published checksum, so it was not installed")?;
+        return Ok((
+            Asset { url: url.to_string(), archive, checksum: Checksum::Known(sha.to_ascii_lowercase()), files: vec!["N_m3u8DL-RE"] },
+            tag,
+        ));
+    }
+    Err(format!("The latest N_m3u8DL-RE release has no {platform} build"))
+}
+
+async fn nre_asset(client: &reqwest::Client) -> Result<Asset, String> {
+    let platform = nre_platform(std::env::consts::OS, std::env::consts::ARCH).ok_or_else(|| unsupported(Tool::Nre))?;
+    let text = client
+        .get(NRE_LATEST)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Could not look up the latest N_m3u8DL-RE: {e}"))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    pick_nre_asset(&json, platform).map(|(a, _)| a)
+}
+
+/// The files to download for a tool, with "latest" links looked up where needed.
+async fn resolved_assets(client: &reqwest::Client, tool: Tool) -> Result<Vec<Asset>, String> {
+    match tool {
+        Tool::Nre => Ok(vec![nre_asset(client).await?]),
+        _ => assets(tool),
+    }
 }
 
 // ---------------------------------------------------------------- manifest
@@ -339,6 +429,9 @@ fn host(url: &str) -> String {
 
 /// The published SHA-256 for an asset at its pinned URL.
 async fn expected_sha(client: &reqwest::Client, checksum: &Checksum, asset_url: &str) -> Result<String, String> {
+    if let Checksum::Known(sha) = checksum {
+        return Ok(sha.clone());
+    }
     let text = fetch_text(client, &checksum.url(asset_url)).await?;
     match checksum {
         Checksum::List { name, .. } => {
@@ -347,6 +440,7 @@ async fn expected_sha(client: &reqwest::Client, checksum: &Checksum, asset_url: 
         Checksum::Sidecar(_) => {
             parse_checksum_sidecar(&text).ok_or_else(|| "The published checksum file is not valid".to_string())
         }
+        Checksum::Known(_) => unreachable!("handled above"),
     }
 }
 
@@ -450,9 +544,14 @@ fn extract(archive: &Path, kind: Archive, wanted: &[&str], dest_dir: &Path) -> R
                 }
             }
         }
-        Archive::TarXz => {
+        Archive::TarXz | Archive::TarGz => {
             let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
-            let mut tar = tar::Archive::new(xz2::read::XzDecoder::new(file));
+            let reader: Box<dyn std::io::Read> = if kind == Archive::TarXz {
+                Box::new(xz2::read::XzDecoder::new(file))
+            } else {
+                Box::new(flate2::read::GzDecoder::new(file))
+            };
+            let mut tar = tar::Archive::new(reader);
             for entry in tar.entries().map_err(|e| e.to_string())? {
                 let mut entry = entry.map_err(|e| e.to_string())?;
                 if !entry.header().entry_type().is_file() {
@@ -548,7 +647,7 @@ pub async fn install(app: &AppHandle, tool: Tool) -> Result<Option<String>, Stri
 }
 
 async fn install_inner(app: &AppHandle, tool: Tool) -> Result<Option<String>, String> {
-    let assets = assets(tool)?;
+    let assets = resolved_assets(&client()?, tool).await?;
     let dir = bin_dir(app).ok_or("No app data folder")?;
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     let staging = dir.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
@@ -636,7 +735,7 @@ pub async fn check_update(app: &AppHandle, tool: Tool) -> Result<bool, String> {
     let current = entry(app, tool).ok_or_else(|| format!("{} was not installed by the app", tool.name()))?;
     let client = client()?;
     let mut available = false;
-    for (i, asset) in assets(tool)?.iter().enumerate() {
+    for (i, asset) in resolved_assets(&client, tool).await?.iter().enumerate() {
         let pinned = resolve(&asset.url).await?;
         let latest = expected_sha(&client, &asset.checksum, &pinned).await?;
         if current.shas.get(i).map(|s| !s.eq_ignore_ascii_case(&latest)).unwrap_or(true) {
@@ -707,7 +806,8 @@ mod tests {
     fn has_assets_for_every_desktop_target() {
         for os in ["macos", "windows", "linux"] {
             for arch in ["x86_64", "aarch64"] {
-                for tool in Tool::ALL {
+                assert!(nre_platform(os, arch).is_some(), "{os} {arch} N_m3u8DL-RE");
+                for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Nre) {
                     let a = assets_for(tool, os, arch).unwrap_or_else(|e| panic!("{os} {arch}: {e}"));
                     let files: Vec<&str> = a.iter().flat_map(|x| x.files.clone()).collect();
                     assert_eq!(files, tool.binaries(), "{os} {arch} {tool:?}");
@@ -715,6 +815,67 @@ mod tests {
             }
         }
         assert!(assets_for(Tool::YtDlp, "freebsd", "x86_64").is_err());
+    }
+
+    fn nre_release() -> serde_json::Value {
+        let asset = |name: &str, digest: Option<&str>| {
+            serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("{NRE_DOWNLOADS}v0.6.0-beta/{name}"),
+                "digest": digest,
+            })
+        };
+        serde_json::json!({
+            "tag_name": "v0.6.0-beta",
+            "assets": [
+                asset("N_m3u8DL-RE_v0.6.0-beta_android-bionic-x64_20260629.tar.gz", Some(&format!("sha256:{H}"))),
+                asset("N_m3u8DL-RE_v0.6.0-beta_linux-musl-x64_20260629.tar.gz", Some(&format!("sha256:{H}"))),
+                asset("N_m3u8DL-RE_v0.6.0-beta_linux-x64_20260629.tar.gz", Some(&format!("sha256:{}", H.to_uppercase()))),
+                asset("N_m3u8DL-RE_v0.6.0-beta_win-x64_20260629.zip", Some(&format!("sha256:{H}"))),
+                asset("N_m3u8DL-RE_v0.6.0-beta_osx-arm64_20260629.tar.gz", None),
+            ]
+        })
+    }
+
+    #[test]
+    fn picks_the_right_nre_file() {
+        let r = nre_release();
+        let (a, tag) = pick_nre_asset(&r, "linux-x64").unwrap();
+        assert!(a.url.ends_with("_linux-x64_20260629.tar.gz"), "not the musl or android build: {}", a.url);
+        assert_eq!(a.archive, Archive::TarGz);
+        assert!(matches!(&a.checksum, Checksum::Known(h) if h == H));
+        assert_eq!(tag, "v0.6.0-beta");
+        assert_eq!(pick_nre_asset(&r, "win-x64").unwrap().0.archive, Archive::Zip);
+        // No digest: refused. No build: refused.
+        assert!(pick_nre_asset(&r, "osx-arm64").unwrap_err().contains("checksum"));
+        assert!(pick_nre_asset(&r, "linux-arm64").is_err());
+        // A file hosted anywhere else: refused.
+        let mut elsewhere = nre_release();
+        elsewhere["assets"][2]["browser_download_url"] = "https://example.com/N_m3u8DL-RE_linux-x64_.tar.gz".into();
+        assert!(pick_nre_asset(&elsewhere, "linux-x64").is_err());
+    }
+
+    #[test]
+    fn extracts_from_tar_gz() {
+        let dir = std::env::temp_dir().join(format!("tdl-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(std::fs::File::create(&path).unwrap(), flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gz);
+            let body = b"#!/bin/sh\necho 0.6.0+abc\n";
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            tar.append_data(&mut h, "N_m3u8DL-RE", &body[..]).unwrap();
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        extract(&path, Archive::TarGz, &["N_m3u8DL-RE"], &out).unwrap();
+        assert!(out.join(tools::exe_name("N_m3u8DL-RE")).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -770,6 +931,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Installs N_m3u8DL-RE as the app does: latest release from the GitHub
+    /// API, download, digest check, unpack, run. Uses the network (~6 MB):
+    /// `cargo test -- --ignored real_nre_install`.
+    #[tokio::test]
+    #[ignore = "downloads a real tool from the internet"]
+    async fn real_nre_install() {
+        let client = client().unwrap();
+        let dir = std::env::temp_dir().join(format!("tdl-real-nre-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let asset = nre_asset(&client).await.unwrap();
+        println!("N_m3u8DL-RE <- {}", asset.url);
+        let file = dir.join("download");
+        let url = resolve(&asset.url).await.unwrap();
+        let sha = download(&client, &url, &file, |_, _| {}).await.unwrap();
+        assert_eq!(sha, expected_sha(&client, &asset.checksum, &url).await.unwrap(), "digest");
+        extract(&file, asset.archive, &asset.files, &dir).unwrap();
+        let version = tools::version_of("N_m3u8DL-RE", &dir.join(tools::exe_name("N_m3u8DL-RE"))).await;
+        println!("version {version:?}");
+        assert!(version.is_some_and(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()) && !v.contains('+')));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Downloads the real tools for this machine, checks them against the
     /// published checksums, extracts them and runs them. Uses the network
     /// (~200 MB): run with `cargo test -- --ignored real_tool_downloads`.
@@ -780,7 +963,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tdl-real-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         for tool in Tool::ALL {
-            for (i, asset) in assets(tool).unwrap().iter().enumerate() {
+            for (i, asset) in resolved_assets(&client, tool).await.unwrap().iter().enumerate() {
                 let file = dir.join(format!("{}-{i}", tool.name()));
                 let url = resolve(&asset.url).await.unwrap();
                 println!("{} <- {url}", tool.name());

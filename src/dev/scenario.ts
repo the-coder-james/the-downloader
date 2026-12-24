@@ -203,3 +203,37 @@ export async function runMseScenario(pageUrl: string, dir: string) {
     step("settings restored; done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=nre TDL_DEV_DIR=<folder>, with TDL_DEV_OPEN=<base URL of a
+ * local site with clear/master.m3u8 and drm/master.m3u8>: downloads the clear
+ * stream with N_m3u8DL-RE and checks the protected one is refused.
+ */
+export async function runNreScenario(base: string, dir: string) {
+  const step = (s: string) => debugLog(`nre: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const until = async (ok: () => boolean, ms: number) => {
+    for (let t = 0; t < ms && !ok(); t += 250) await wait(250);
+    return ok();
+  };
+  const finished = (id: string) => ["done", "error", "cancelled"].includes(useApp.getState().jobs[id]?.status ?? "");
+  try {
+    await api.saveSettings({ ...before, downloadDir: dir });
+    const tools = (await api.toolStatus()).tools;
+    step(`engine: ${JSON.stringify(tools.find((t) => t.name === "N_m3u8DL-RE")?.path ?? null)}`);
+    const root = base.replace(/\/$/, "");
+    const clear = await api.startDownload({ url: `${root}/clear/master.m3u8`, title: "Local HLS", quality: "best", engine: "nre" });
+    const drm = await api.startDownload({ url: `${root}/drm/master.m3u8`, title: "Protected HLS", quality: "best", engine: "nre" });
+    useApp.setState((s) => ({ jobs: { ...s.jobs, [clear.id]: clear, [drm.id]: drm } }));
+    await until(() => finished(clear.id) && finished(drm.id), 90_000);
+    for (const [name, id] of [["clear", clear.id], ["drm", drm.id]] as const) {
+      const j = useApp.getState().jobs[id];
+      step(`${name}: status=${j?.status} file=${j?.filePath ?? ""} error=${j?.error ?? ""}`);
+    }
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}

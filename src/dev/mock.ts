@@ -44,7 +44,7 @@ const jobs: JobInfo[] = [
 
 const probe: ProbeResult = {
   sourceUrl: page, referer: null, title: "Sunset timelapse over the bay", thumbnail: null, duration: 754,
-  extractor: "Generic", webpageUrl: page, uploader: "Example Studio", isLive: false, playlist: null, drmRemoved: false,
+  extractor: "Generic", webpageUrl: page, uploader: "Example Studio", isLive: false, liveFromStart: false, playlist: null, drmRemoved: false,
   formats: [
     { id: "hls-1080", ext: "mp4", width: 1920, height: 1080, fps: 30, vcodec: "avc1.640028", acodec: "mp4a.40.2", filesize: 231_000_000, tbr: 5000, abr: null, protocol: "m3u8_native", note: null, kind: "av", language: null },
     { id: "hls-720", ext: "mp4", width: 1280, height: 720, fps: 30, vcodec: "avc1.64001f", acodec: "mp4a.40.2", filesize: 120_000_000, tbr: 2800, abr: null, protocol: "m3u8_native", note: null, kind: "av", language: null },
@@ -96,6 +96,7 @@ const setupMode = new URLSearchParams(location.search).has("setup");
 const tools: ToolInfo[] = [
   { name: "yt-dlp", path: setupMode ? null : "/Users/you/Library/Application Support/dev.thedownloader.desktop/bin/yt-dlp", version: setupMode ? null : "2026.12.12", required: true, purpose: "Finds and downloads the video", source: setupMode ? null : "managed", canManage: true, managed: !setupMode, updateAvailable: false, checkedAt: now - 86_400_000, installing: false },
   { name: "ffmpeg", path: setupMode ? null : "/opt/homebrew/bin/ffmpeg", version: setupMode ? null : "8.1.1", required: true, purpose: "Joins video and audio, converts formats", source: setupMode ? null : "system", canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
+  { name: "N_m3u8DL-RE", path: null, version: null, required: false, purpose: "Optional second engine for HLS and DASH streams yt-dlp can't read", source: null, canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
   { name: "deno", path: null, version: null, required: false, purpose: "JavaScript runtime yt-dlp needs for YouTube", source: null, canManage: true, managed: false, updateAvailable: false, checkedAt: null, installing: false },
 ];
 
@@ -144,7 +145,10 @@ export function installMock() {
       case "blocker_status": return blocker;
       case "probe": {
         await new Promise((r) => setTimeout(r, 600));
-        return (args as { request: { url: string } }).request.url.includes("/playlist/") ? playlistProbe : probe;
+        const u = (args as { request: { url: string } }).request.url;
+        if (u.includes("/fail/")) throw "ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden";
+        if (u.includes("/live/")) return { ...probe, title: "Harbour webcam (live)", isLive: true, liveFromStart: true, duration: null, subtitles: [], audioLanguages: [] };
+        return u.includes("/playlist/") ? playlistProbe : probe;
       }
       case "mse_record_start": return { ...jobs[0], id: "rec-1", player: true, live: false, recordingSince: Date.now(), title: (args as { title: string }).title };
       case "blob_save": return { ...jobs[0], id: "blob-1", blob: true, title: (args as { title: string }).title };
@@ -184,7 +188,15 @@ export async function applyPreviewParams() {
   if (view === "browser" || view === "queue" || view === "settings" || view === "download") {
     useApp.setState({ view });
   }
-  if (q.get("probe")) void useApp.getState().runProbe(q.get("probe") === "playlist" ? playlistProbe.sourceUrl : page);
+  const probeKind = q.get("probe");
+  if (probeKind) {
+    const url =
+      probeKind === "playlist" ? playlistProbe.sourceUrl
+      : probeKind === "live" ? "https://videos.example.com/live/harbour"
+      : probeKind === "stream-error" ? "https://cdn.example.net/fail/master.m3u8"
+      : page;
+    void useApp.getState().runProbe(url);
+  }
   if (q.get("pick")) {
     useApp.setState({
       picked: {

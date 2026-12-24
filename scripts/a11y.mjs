@@ -20,6 +20,8 @@ const SCREENS = [
   ["link (empty)", "/"],
   ["link (result)", "/?probe=1"],
   ["link (playlist)", "/?probe=playlist"],
+  ["link (live)", "/?probe=live"],
+  ["link (stream error)", "/?probe=stream-error"],
   ["first run", "/?setup=1"],
   ["browser (tabs)", "/?view=browser"],
   ["browser (no tabs)", "/?view=browser&empty=1"],

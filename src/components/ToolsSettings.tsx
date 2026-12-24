@@ -9,6 +9,7 @@ const INSTALL_HINT: Record<string, string> = {
   "yt-dlp": "macOS: brew install yt-dlp · Windows: winget install yt-dlp.yt-dlp · Linux: pipx install yt-dlp",
   ffmpeg: "macOS: brew install ffmpeg · Windows: winget install Gyan.FFmpeg · Linux: your package manager",
   deno: "macOS: brew install deno · Windows: winget install DenoLand.Deno · Linux: curl -fsSL https://deno.land/install.sh | sh",
+  "N_m3u8DL-RE": "Download it from github.com/nilaoda/N_m3u8DL-RE/releases and put it on your PATH",
 };
 
 const SOURCE_LABEL = { managed: "Installed by the app", system: "Found on this computer", custom: "Your custom path" };
@@ -127,7 +128,7 @@ export function ToolsSettings({ draft, set }: Props) {
                 )}
               </div>
               {!t.path && !t.canManage && <p className="muted small code">{INSTALL_HINT[t.name]}</p>}
-              {t.name !== "deno" && (
+              {(t.name === "yt-dlp" || t.name === "ffmpeg") && (
                 <input
                   type="text"
                   aria-label={`Custom path to ${t.name}`}

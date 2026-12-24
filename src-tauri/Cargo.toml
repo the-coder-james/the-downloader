@@ -32,6 +32,7 @@ tauri-plugin-log = "2.10.2"
 sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = "0.4"
+flate2 = "1"
 # "static" builds liblzma from source, so no system library is needed at run time.
 xz2 = { version = "0.1", features = ["static"] }
 tauri-plugin-clipboard-manager = "2.5.0"

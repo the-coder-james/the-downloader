@@ -28,6 +28,7 @@ function VideoCard({ result, onQueued }: Props) {
   const [busy, setBusy] = useState(false);
   const [subs, setSubs] = useState<string[]>([]);
   const [audioLang, setAudioLang] = useState<string>("");
+  const [fromStart, setFromStart] = useState(false);
 
   const manualSubs = result.subtitles.filter((t) => !t.auto);
   const autoSubs = result.subtitles.filter((t) => t.auto);
@@ -60,6 +61,7 @@ function VideoCard({ result, onQueued }: Props) {
         quality: selected ? undefined : quality,
         subtitles: subs,
         audioLanguage: audioLang || null,
+        liveFromStart: result.liveFromStart && fromStart,
       });
       notify({
         kind: "info",
@@ -95,7 +97,7 @@ function VideoCard({ result, onQueued }: Props) {
           <div className="chips">
             {result.isLive && (
               <span className="chip warn">
-                <Radio size={12} aria-hidden /> Live: records from now until you press "Stop and save" in Downloads
+                <Radio size={12} aria-hidden /> Live: records until you press "Stop and save" in Downloads
               </span>
             )}
             {result.drmRemoved && (
@@ -106,6 +108,16 @@ function VideoCard({ result, onQueued }: Props) {
           </div>
         </div>
       </div>
+
+      {result.liveFromStart && (
+        <div className="field">
+          <label className="switch">
+            <input type="checkbox" checked={fromStart} onChange={(e) => setFromStart(e.target.checked)} />
+            Record from the beginning of the stream, not from now
+          </label>
+          <p className="muted small">Uses yt-dlp's experimental "live from start" mode, which can take a while to catch up.</p>
+        </div>
+      )}
 
       <div className="field">
         <span className="label" aria-hidden>Quality</span>

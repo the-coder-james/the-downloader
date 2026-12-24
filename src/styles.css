@@ -422,3 +422,11 @@ button.small-btn { padding: 5px 10px; font-size: 12.5px; }
 .pick-record p { margin: 0; }
 .pick-record p + p { margin-top: 2px; max-width: 640px; }
 .rec-dot { color: var(--bad); fill: currentColor; }
+
+/* ---------- phase 3: the other engine ---------- */
+.other-engine { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; margin-top: 12px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--bg-card); }
+.other-engine > svg { color: var(--text-muted); }
+.other-engine p { margin: 0; }
+.other-engine p + p { margin-top: 2px; }
+.pick-main .other-engine { margin: 0 4px 8px; }
+@media (max-width: 1000px) { .other-engine { grid-template-columns: auto 1fr; } .other-engine > button { grid-column: 1 / -1; justify-self: end; } }

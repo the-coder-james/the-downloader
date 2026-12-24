@@ -577,6 +577,8 @@ pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_u
         subtitles: vec![],
         audio_language: None,
         subfolder: None,
+        live_from_start: false,
+        engine: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.blob = true;
@@ -709,6 +711,8 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
         subtitles: vec![],
         audio_language: None,
         subfolder: None,
+        live_from_start: false,
+        engine: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.player = true;

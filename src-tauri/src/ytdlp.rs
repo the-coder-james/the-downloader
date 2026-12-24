@@ -14,6 +14,9 @@ use crate::state::AppState;
 use crate::{cookies, detect, tools};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Extractors where yt-dlp supports `--live-from-start` (see its --help).
+const LIVE_FROM_START: &[&str] = &["Youtube", "TwitchStream", "TVer"];
+
 /// Playlists and channels list at most this many entries.
 pub const MAX_PLAYLIST: usize = 500;
 
@@ -93,6 +96,8 @@ pub struct ProbeResult {
     pub webpage_url: Option<String>,
     pub uploader: Option<String>,
     pub is_live: bool,
+    /// A live stream yt-dlp can record from its beginning (YouTube, Twitch, TVer).
+    pub live_from_start: bool,
     /// Set when the URL is a playlist or channel. `formats` is then empty:
     /// entries are downloaded with a quality preset.
     pub playlist: Option<Playlist>,
@@ -218,6 +223,7 @@ fn parse_playlist(json: &Value, source_url: &str, referer: Option<String>) -> Re
         webpage_url: s(json, "webpage_url"),
         uploader: s(json, "uploader").or_else(|| s(json, "channel")),
         is_live: false,
+        live_from_start: false,
         playlist: Some(Playlist { total, entries, truncated }),
         drm_removed: false,
         formats: vec![],
@@ -327,6 +333,8 @@ pub fn parse_probe(json: &Value, source_url: &str, referer: Option<String>) -> R
         webpage_url: s(&info, "webpage_url"),
         uploader: s(&info, "uploader"),
         is_live: info.get("is_live").and_then(|x| x.as_bool()).unwrap_or(false),
+        live_from_start: info.get("is_live").and_then(|x| x.as_bool()).unwrap_or(false)
+            && LIVE_FROM_START.contains(&s(&info, "extractor_key").unwrap_or_default().as_str()),
         playlist: None,
         drm_removed,
         subtitles: subtitle_tracks(&info),
@@ -501,6 +509,9 @@ pub fn download_args(s: &Settings, req: &DownloadRequest, cookie_args: Vec<Strin
     } else {
         args.extend(["--merge-output-format".into(), s.container.clone()]);
     }
+    if req.live_from_start {
+        args.push("--live-from-start".into());
+    }
     if !subs.is_empty() {
         // Normal subtitles win over automatic captions for the same language.
         args.extend(["--write-subs".into(), "--write-auto-subs".into(), "--sub-langs".into(), subs.join(",")]);
@@ -630,6 +641,8 @@ mod tests {
             subtitles: vec![],
             audio_language: None,
             subfolder: None,
+            live_from_start: false,
+            engine: None,
         }
     }
 
@@ -723,6 +736,21 @@ mod tests {
     }
 
     #[test]
+    fn live_from_start_where_supported() {
+        let live = |key: &str| json!({"title": "L", "is_live": true, "extractor_key": key, "formats": [{"format_id": "1", "ext": "mp4", "height": 720}]});
+        assert!(parse_probe(&live("Youtube"), "https://y.test/", None).unwrap().live_from_start);
+        assert!(!parse_probe(&live("Generic"), "https://y.test/", None).unwrap().live_from_start);
+        let vod = json!({"title": "V", "extractor_key": "Youtube", "formats": [{"format_id": "1", "ext": "mp4", "height": 720}]});
+        assert!(!parse_probe(&vod, "https://y.test/", None).unwrap().live_from_start);
+
+        let s = Settings { download_dir: "/tmp/dl".into(), ..Settings::default() };
+        let mut req = request("https://y.test/live");
+        assert!(!download_args(&s, &req, vec![]).contains(&"--live-from-start".to_string()));
+        req.live_from_start = true;
+        assert!(download_args(&s, &req, vec![]).contains(&"--live-from-start".to_string()));
+    }
+
+    #[test]
     fn drm_only_is_an_error() {
         let j = json!({"title": "X", "formats": [{"format_id": "a", "has_drm": true}]});
         assert!(parse_probe(&j, "https://x.com/", None).unwrap_err().contains("DRM"));
@@ -742,6 +770,8 @@ mod tests {
             subtitles: vec![],
             audio_language: None,
             subfolder: None,
+            live_from_start: false,
+            engine: None,
         };
         let a = download_args(&s, &req, vec![]);
         let sep = a.iter().position(|x| x == "--").unwrap();

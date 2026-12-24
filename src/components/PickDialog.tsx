@@ -4,6 +4,7 @@ import { api, errorText, type ProbeResult } from "../lib/api";
 import { KIND_LABEL, fileName, host } from "../lib/format";
 import { useApp } from "../store";
 import { ProbeCard } from "./ProbeCard";
+import { OtherEngine, isStreamUrl } from "./OtherEngine";
 
 interface Source {
   key: string;
@@ -298,10 +299,15 @@ export function PickDialog() {
               </div>
             )}
             {current && currentProbe?.error && (
-              <div className="empty">
-                <TriangleAlert size={28} />
-                <p className="pre-line">{currentProbe.error}</p>
-              </div>
+              <>
+                <div className="empty">
+                  <TriangleAlert size={28} />
+                  <p className="pre-line">{currentProbe.error}</p>
+                </div>
+                {!current.isPage && isStreamUrl(current.url) && !drm && (
+                  <OtherEngine url={current.url} referer={current.referer} title={picked.pageTitle || host(picked.pageUrl)} onQueued={close} />
+                )}
+              </>
             )}
             {current && currentProbe?.result && <ProbeCard result={currentProbe.result} onQueued={close} />}
           </section>

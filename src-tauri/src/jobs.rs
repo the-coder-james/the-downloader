@@ -36,6 +36,12 @@ pub struct DownloadRequest {
     /// A folder inside the download folder (one name, no path), e.g. a playlist's title.
     #[serde(default)]
     pub subfolder: Option<String>,
+    /// A live stream from its beginning (`--live-from-start`), where the site supports it.
+    #[serde(default)]
+    pub live_from_start: bool,
+    /// "nre" to use the optional N_m3u8DL-RE engine; otherwise yt-dlp.
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 /// Turns a playlist title into a safe folder name: one path component, no
@@ -84,6 +90,10 @@ pub struct JobInfo {
     pub audio_language: Option<String>,
     #[serde(default)]
     pub subfolder: Option<String>,
+    #[serde(default)]
+    pub live_from_start: bool,
+    #[serde(default)]
+    pub engine: Option<String>,
     /// A live stream: recorded until stopped.
     #[serde(default)]
     pub live: bool,
@@ -129,6 +139,8 @@ impl JobInfo {
             subtitles: req.subtitles.clone(),
             audio_language: req.audio_language.clone(),
             subfolder: req.subfolder.clone(),
+            live_from_start: req.live_from_start,
+            engine: req.engine.clone(),
             live: false,
             recording_since: None,
             blob: false,
@@ -169,6 +181,8 @@ impl JobInfo {
             subtitles: self.subtitles.clone(),
             audio_language: self.audio_language.clone(),
             subfolder: self.subfolder.clone(),
+            live_from_start: self.live_from_start,
+            engine: self.engine.clone(),
         }
     }
 
@@ -217,6 +231,7 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     request.title = request.title.map(|t| t.chars().take(300).collect());
     request.thumbnail = request.thumbnail.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
     request.subfolder = request.subfolder.as_deref().and_then(folder_name);
+    request.engine = request.engine.filter(|e| e == "nre");
     if let Some(q) = &request.quality {
         if !crate::settings::QUALITIES.contains(&q.as_str()) {
             request.quality = None;
@@ -263,6 +278,144 @@ pub(crate) fn set(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) {
     }
 }
 
+/// Runs a download with N_m3u8DL-RE (nre.rs, ADR-0011): checks the manifest
+/// for DRM first, then follows its console output for progress.
+async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut oneshot::Receiver<Stop>) {
+    use tokio::io::AsyncReadExt;
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let Some(bin) = tools::nre() else {
+        set(app, id, |j| j.fail("N_m3u8DL-RE is not installed. Install it from Settings → Tools."));
+        return;
+    };
+    set(app, id, |j| {
+        j.status = JobStatus::Downloading;
+        j.stage = Some("Checking the stream".into());
+    });
+    if let Err(e) = crate::nre::check_manifest(&req.url, req.referer.as_deref()).await {
+        set(app, id, |j| j.fail(&e));
+        return;
+    }
+    let mut dir = PathBuf::from(&settings.download_dir);
+    if let Some(sub) = req.subfolder.as_deref().and_then(folder_name) {
+        dir.push(sub);
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    if !dir.is_dir() {
+        let msg = format!("The download folder does not exist: {}. Choose another one in Settings.", dir.display());
+        set(app, id, |j| j.fail(&msg));
+        return;
+    }
+    let stem = crate::blobsave::file_stem(req.title.as_deref().unwrap_or("video"));
+    let save_name = crate::nre::free_save_name(&dir, &stem);
+    let Ok(tmp) = app.path().app_cache_dir().map(|d| d.join(format!("nre-{id}"))) else {
+        set(app, id, |j| j.fail("No cache folder for temporary files"));
+        return;
+    };
+    let _ = std::fs::create_dir_all(&tmp);
+    let ffmpeg = tools::ffmpeg(&settings);
+    let args = crate::nre::args(&req.url, req.referer.as_deref(), &dir, &save_name, &tmp, ffmpeg.as_deref());
+    // Its console library crashes while drawing progress with TERM=dumb or a
+    // COLUMNS value (seen with 0.6.0), and complains when TERM is missing.
+    let child = tools::command(&bin)
+        .args(&args)
+        .env("TERM", "xterm-256color")
+        .env_remove("COLUMNS")
+        .env_remove("LINES")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("Could not start N_m3u8DL-RE: {e}");
+            set(app, id, |j| j.fail(&msg));
+            let _ = std::fs::remove_dir_all(&tmp);
+            return;
+        }
+    };
+    if let Some(job) = state.jobs.lock().unwrap().get_mut(id) {
+        job.pid = child.id();
+    }
+    set(app, id, |j| {
+        j.stage = None;
+        j.part = 1;
+    });
+
+    // Its progress is a line redrawn in place, not new lines: read raw chunks.
+    let (tx, mut rx) = mpsc::channel::<String>(256);
+    for reader in [child.stdout.take().map(|r| Box::new(r) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|r| Box::new(r) as _)].into_iter().flatten() {
+        let tx = tx.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut reader = reader;
+            let mut buf = vec![0u8; 8192];
+            while let Ok(n) = reader.read(&mut buf).await {
+                if n == 0 || tx.send(String::from_utf8_lossy(&buf[..n]).into_owned()).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+
+    let mut window = String::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    loop {
+        tokio::select! {
+            text = rx.recv() => {
+                let Some(text) = text else { break };
+                window.push_str(&text);
+                if window.len() > 16_000 {
+                    let cut = window.len() - 8_000;
+                    let at = window.char_indices().map(|(i, _)| i).find(|i| *i >= cut).unwrap_or(0);
+                    window.drain(..at);
+                }
+                if last_emit.elapsed() > Duration::from_millis(250) {
+                    if let Some(p) = crate::nre::parse_progress(&window[window.len().saturating_sub(2_000)..].chars().collect::<String>()) {
+                        set(app, id, |j| {
+                            if j.status == JobStatus::Downloading {
+                                j.progress = p.percent;
+                                j.downloaded_bytes = p.downloaded;
+                                j.total_bytes = p.total;
+                            }
+                        });
+                        last_emit = Instant::now();
+                    }
+                }
+            }
+            _ = &mut *cancel => {
+                tools::stop_tree(&mut child).await;
+                clear_pid(app, id);
+                let _ = std::fs::remove_dir_all(&tmp);
+                set(app, id, |j| {
+                    j.status = JobStatus::Cancelled;
+                    j.finished_at = Some(now_ms());
+                });
+                return;
+            }
+        }
+    }
+    let ok = child.wait().await.map(|s| s.success()).unwrap_or(false);
+    clear_pid(app, id);
+    let _ = std::fs::remove_dir_all(&tmp);
+    match crate::nre::output_file(&dir, &save_name) {
+        Some(path) if ok => set(app, id, |j| {
+            j.status = JobStatus::Done;
+            j.progress = 100.0;
+            j.stage = None;
+            j.file_path = Some(path.to_string_lossy().into_owned());
+            j.finished_at = Some(now_ms());
+        }),
+        leftover => {
+            let mut msg = crate::nre::error_text(&window).unwrap_or_else(|| "N_m3u8DL-RE could not download this stream.".into());
+            if let Some(name) = leftover.as_ref().and_then(|p| p.file_name()) {
+                msg.push_str(&format!(" What it saved is kept as \"{}\".", name.to_string_lossy()));
+            }
+            set(app, id, |j| j.fail(&msg));
+        }
+    }
+}
+
 fn clear_pid(app: &AppHandle, id: &str) {
     if let Some(job) = app.state::<AppState>().jobs.lock().unwrap().get_mut(id) {
         job.pid = None;
@@ -289,33 +442,68 @@ fn free_path(dest: &Path) -> PathBuf {
         .unwrap_or_else(|| dest.to_path_buf())
 }
 
-/// Turns a stopped live recording into a finished file. yt-dlp records live
-/// streams as MPEG-TS in `<dest>.part`, which stays playable when cut off;
-/// ffmpeg copies it into the chosen container without re-encoding. Without
-/// ffmpeg, or if that fails, the recording is kept as a .ts file.
+/// The partial files a stopped live recording left, and yt-dlp's
+/// temporary files to remove afterwards.
+///
+/// * Live HLS (yt-dlp runs ffmpeg): one MPEG-TS file, `<dest>.part`.
+/// * `--live-from-start` (yt-dlp fetches DASH fragments itself): one file per
+///   format, `<stem>.f<id>.<ext>.part`, with `.ytdl` state files and maybe
+///   `-Frag<n>` pieces next to them.
+fn recording_parts(dest: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let single = part_path(dest);
+    if single.is_file() {
+        return (vec![single], vec![]);
+    }
+    let (Some(dir), Some(stem)) = (dest.parent(), dest.file_stem().map(|s| s.to_string_lossy().into_owned())) else {
+        return (vec![], vec![]);
+    };
+    let prefix = format!("{stem}.f");
+    let mut parts = vec![];
+    let mut temp = vec![];
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(&prefix) else { continue };
+        // "<id>.<ext>.part", "<id>.<ext>.ytdl", "<id>.<ext>.part-Frag12"
+        if !rest.split('.').next().is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+            continue;
+        }
+        if name.ends_with(".part") {
+            parts.push(entry.path());
+        } else if name.ends_with(".ytdl") || name.contains(".part-Frag") {
+            temp.push(entry.path());
+        }
+    }
+    parts.sort();
+    (parts, temp)
+}
+
+/// Turns a stopped live recording into a finished file. The parts stay
+/// playable when cut off; ffmpeg copies them into the chosen container
+/// without re-encoding (and joins video and audio when they were recorded
+/// apart). Without ffmpeg, or if that fails, the parts are kept as files.
 async fn save_recording(settings: &crate::settings::Settings, dest: Option<&Path>) -> Result<PathBuf, String> {
     let dest = dest.ok_or("The recording had not started yet, so there is nothing to keep.")?;
-    let part = part_path(dest);
-    if !part.is_file() {
+    let (parts, temp) = recording_parts(dest);
+    if parts.is_empty() {
         return if dest.is_file() { Ok(dest.to_path_buf()) } else { Err("Nothing was recorded.".into()) };
     }
     let out = free_path(dest);
     if let Some(ffmpeg) = tools::ffmpeg(settings) {
-        let result = tokio::time::timeout(
-            Duration::from_secs(30 * 60),
-            tools::command(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-n", "-i"])
-                .arg(&part)
-                .args(["-map", "0:v?", "-map", "0:a?", "-c", "copy"])
-                .arg(&out)
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .output(),
-        )
-        .await;
+        let mut cmd = tools::command(&ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-n"]);
+        for p in &parts {
+            cmd.arg("-i").arg(p);
+        }
+        for i in 0..parts.len() {
+            cmd.args(["-map", &format!("{i}:v?"), "-map", &format!("{i}:a?")]);
+        }
+        cmd.args(["-c", "copy"]).arg(&out).stdout(Stdio::null()).stderr(Stdio::piped());
+        let result = tokio::time::timeout(Duration::from_secs(30 * 60), cmd.output()).await;
         match result {
             Ok(Ok(o)) if o.status.success() && out.is_file() => {
-                let _ = std::fs::remove_file(&part);
+                for p in parts.iter().chain(&temp) {
+                    let _ = std::fs::remove_file(p);
+                }
                 return Ok(out);
             }
             Ok(Ok(o)) => log::warn!("remuxing a recording failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
@@ -324,9 +512,30 @@ async fn save_recording(settings: &crate::settings::Settings, dest: Option<&Path
         }
         let _ = std::fs::remove_file(&out);
     }
-    let ts = free_path(&dest.with_extension("ts"));
-    std::fs::rename(&part, &ts).map_err(|e| format!("Could not save the recording: {e}"))?;
-    Ok(ts)
+    for p in &temp {
+        let _ = std::fs::remove_file(p);
+    }
+    if parts.len() == 1 && parts[0] == part_path(dest) {
+        let ts = free_path(&dest.with_extension("ts"));
+        std::fs::rename(&parts[0], &ts).map_err(|e| format!("Could not save the recording: {e}"))?;
+        return Ok(ts);
+    }
+    // Video and audio recorded apart: keep each as its own file.
+    let mut kept = vec![];
+    for p in &parts {
+        let target = free_path(&p.with_extension(""));
+        if std::fs::rename(p, &target).is_ok() {
+            kept.push(target);
+        }
+    }
+    match kept.first() {
+        Some(first) if kept.len() == 1 => Ok(first.clone()),
+        Some(_) => Err(format!(
+            "The video and audio could not be joined (is ffmpeg installed?). They were kept as separate files: {}",
+            kept.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")
+        )),
+        None => Err("Could not save the recording.".into()),
+    }
 }
 
 fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
@@ -398,6 +607,12 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             j.status = JobStatus::Cancelled;
             j.finished_at = Some(now_ms());
         });
+        return;
+    }
+
+    if req.engine.as_deref() == Some("nre") {
+        run_nre(&app, &id, &req, &mut cancel).await;
+        drop(slot);
         return;
     }
 
@@ -674,6 +889,53 @@ mod tests {
         assert!(!part_path(&dest).exists(), "the .part file is removed");
         assert!(save_recording(&settings, None).await.is_err());
         assert!(save_recording(&settings, Some(&d.join("never.mp4"))).await.is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A stopped --live-from-start recording: video and audio parts, with
+    /// yt-dlp's state files, become one MP4. Needs ffmpeg; skipped without it.
+    #[tokio::test]
+    async fn saves_a_stopped_from_start_recording() {
+        let settings = crate::settings::Settings::default();
+        let Some(ffmpeg) = tools::ffmpeg(&settings) else {
+            eprintln!("ffmpeg not found; skipping");
+            return;
+        };
+        let d = temp_dir();
+        let dest = d.join("Show [abc].mp4");
+        let frag = ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4"];
+        let video = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x90:rate=10", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(frag)
+            .arg(d.join("Show [abc].f299.mp4.part"))
+            .status();
+        let audio = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2", "-c:a", "aac"])
+            .args(frag)
+            .arg(d.join("Show [abc].f140.mp4.part"))
+            .status();
+        if !(video.is_ok_and(|s| s.success()) && audio.is_ok_and(|s| s.success())) {
+            eprintln!("this ffmpeg can't make the test files; skipping");
+            return;
+        }
+        std::fs::write(d.join("Show [abc].f299.mp4.ytdl"), b"{}").unwrap();
+        std::fs::write(d.join("Show [abc].f140.mp4.part-Frag7"), b"x").unwrap();
+        // Someone else's file with a similar name stays.
+        std::fs::write(d.join("Show [abc].final notes.txt"), b"keep").unwrap();
+
+        let saved = save_recording(&settings, Some(&dest)).await.unwrap();
+        assert_eq!(saved, dest);
+        let probe = std::process::Command::new(ffmpeg.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }))
+            .args(["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+            .arg(&saved)
+            .output();
+        if let Ok(p) = probe {
+            let kinds = String::from_utf8_lossy(&p.stdout).to_string();
+            assert!(kinds.contains("video") && kinds.contains("audio"), "{kinds}");
+        }
+        let mut left: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, vec!["Show [abc].final notes.txt".to_string(), "Show [abc].mp4".into()]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

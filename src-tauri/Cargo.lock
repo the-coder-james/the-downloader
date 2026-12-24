@@ -4052,6 +4052,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "anyhow",
+ "flate2",
  "libc",
  "log",
  "reqwest 0.12.28",
