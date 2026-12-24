@@ -3,6 +3,8 @@ import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, 
 import { api, errorText, type JobInfo } from "../lib/api";
 import { bytes, duration, speed } from "../lib/format";
 import { useApp } from "../store";
+import { locale, t } from "../i18n";
+import { tr } from "../i18n/backend";
 
 const ACTIVE = new Set(["queued", "downloading", "processing"]);
 
@@ -11,8 +13,8 @@ function useNow(on: boolean): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!on) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, [on]);
   return now;
 }
@@ -20,10 +22,10 @@ function useNow(on: boolean): number {
 /** "in 15 min", "in 2 h 5 min", "in 3 days". */
 function untilText(ms: number): string {
   const min = Math.max(1, Math.round(ms / 60_000));
-  if (min < 60) return `in ${min} min`;
+  if (min < 60) return t("in {n} min", { n: min });
   const h = Math.floor(min / 60);
-  if (h < 48) return `in ${h} h${min % 60 ? ` ${min % 60} min` : ""}`;
-  return `in ${Math.round(h / 24)} days`;
+  if (h < 48) return min % 60 ? t("in {h} h {m} min", { h, m: min % 60 }) : t("in {h} h", { h });
+  return t("in {n} days", { n: Math.round(h / 24) });
 }
 
 const recording = (j: JobInfo) => (j.live || !!j.player) && j.status === "downloading";
@@ -34,40 +36,41 @@ function statusLine(j: JobInfo, now: number): string {
       if (j.startAt && j.startAt > now) {
         const at = new Date(j.startAt);
         const sameDay = at.toDateString() === new Date(now).toDateString();
-        return `Starts ${sameDay ? "at" : "on"} ${at.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { dateStyle: "medium", timeStyle: "short" })} (${untilText(j.startAt - now)})`;
+        const time = at.toLocaleString(locale(), sameDay ? { hour: "2-digit", minute: "2-digit" } : { dateStyle: "medium", timeStyle: "short" });
+        return t(sameDay ? "Starts at {time} ({until})" : "Starts on {time} ({until})", { time, until: untilText(j.startAt - now) });
       }
-      return "Waiting for a free slot";
+      return t("Waiting for a free slot");
     case "downloading": {
       if (j.blob) {
-        return ["From the page", j.totalBytes ? `${j.progress.toFixed(0)}%` : "", j.totalBytes ? `${bytes(j.downloadedBytes)} of ${bytes(j.totalBytes)}` : bytes(j.downloadedBytes)]
+        return [t("From the page"), j.totalBytes ? `${j.progress.toFixed(0)}%` : "", j.totalBytes ? t("{done} of {total}", { done: bytes(j.downloadedBytes), total: bytes(j.totalBytes) }) : bytes(j.downloadedBytes)]
           .filter(Boolean)
           .join(" · ");
       }
       if (j.player) {
         const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
-        return ["Recording from the player · keep the video playing", duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
+        return [t("Recording from the player · keep the video playing"), duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
       }
       if (j.live) {
         const since = j.recordingSince ? Math.max(0, Math.floor((now - j.recordingSince) / 1000)) : 0;
-        return ["Recording live", duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
+        return [t("Recording live"), duration(since), j.downloadedBytes ? bytes(j.downloadedBytes) : ""].filter(Boolean).join(" · ");
       }
       const parts = [
         `${j.progress.toFixed(1)}%`,
-        j.totalBytes ? `${bytes(j.downloadedBytes)} of ${bytes(j.totalBytes)}` : bytes(j.downloadedBytes),
+        j.totalBytes ? t("{done} of {total}", { done: bytes(j.downloadedBytes), total: bytes(j.totalBytes) }) : bytes(j.downloadedBytes),
         speed(j.speed),
-        j.eta != null ? `${duration(j.eta)} left` : "",
-        j.part > 1 ? "second stream (audio)" : "",
+        j.eta != null ? t("{time} left", { time: duration(j.eta) }) : "",
+        j.part > 1 ? t("second stream (audio)") : "",
       ];
       return parts.filter(Boolean).join(" · ");
     }
     case "processing":
-      return j.stage ?? "Processing";
+      return j.stage ? tr(j.stage) : t("Processing");
     case "done":
-      return j.filePath ?? "Done";
+      return j.filePath ?? t("Done");
     case "cancelled":
-      return "Cancelled";
+      return t("Cancelled");
     case "error":
-      return j.error ?? "Failed";
+      return j.error ? tr(j.error) : t("Failed");
   }
 }
 
@@ -99,15 +102,15 @@ export function QueueView() {
     <div className="view">
       <header className="view-head row-between">
         <div>
-          <h1>Downloads</h1>
+          <h1>{t("Downloads")}</h1>
           <p className="muted">
-            {active ? `${active} in progress` : "Nothing in progress"}
-            {list.length > active ? ` · ${list.length - active} finished` : ""}
+            {active ? t("{n} in progress", { n: active }) : t("Nothing in progress")}
+            {list.length > active ? t(" · {n} finished", { n: list.length - active }) : ""}
           </p>
         </div>
         {list.length > active && (
           <button onClick={clearFinished}>
-            <Trash2 size={16} /> Clear finished
+            <Trash2 size={16} /> {t("Clear finished")}
           </button>
         )}
       </header>
@@ -115,8 +118,8 @@ export function QueueView() {
       {list.length === 0 ? (
         <div className="card empty">
           <ListVideo size={28} />
-          <p>No downloads yet.</p>
-          <p className="muted small">Videos you download show up here with their progress.</p>
+          <p>{t("No downloads yet.")}</p>
+          <p className="muted small">{t("Videos you download show up here with their progress.")}</p>
         </div>
       ) : (
         <ul className="jobs">
@@ -134,7 +137,7 @@ export function QueueView() {
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={recording(j) ? undefined : Math.round(j.progress)}
-                    aria-label={`Progress for ${j.title}`}
+                    aria-label={t("Progress for {title}", { title: j.title })}
                   >
                     <span style={{ width: `${j.progress}%` }} />
                   </div>
@@ -148,22 +151,22 @@ export function QueueView() {
                 </div>
                 {j.status === "error" && j.errorDetail && (
                   <details className="error-detail small">
-                    <summary>What yt-dlp said</summary>
+                    <summary>{t("What yt-dlp said")}</summary>
                     <code>{j.errorDetail}</code>
                   </details>
                 )}
               </div>
               <div className="job-actions">
                 {recording(j) && (
-                  <button className="small-btn" onClick={() => act(() => api.stopRecording(j.id))} title="Stop recording and save the file">
-                    <Square size={13} aria-hidden /> Stop and save
+                  <button className="small-btn" onClick={() => act(() => api.stopRecording(j.id))} title={t("Stop recording and save the file")}>
+                    <Square size={13} aria-hidden /> {t("Stop and save")}
                   </button>
                 )}
                 {ACTIVE.has(j.status) && (
                   <button
                     className="icon"
-                    aria-label={recording(j) ? "Cancel and discard the recording" : "Cancel"}
-                    title={recording(j) ? "Cancel and discard the recording" : "Cancel"}
+                    aria-label={recording(j) ? t("Cancel and discard the recording") : t("Cancel")}
+                    title={recording(j) ? t("Cancel and discard the recording") : t("Cancel")}
                     onClick={() => act(() => api.cancelDownload(j.id))}
                   >
                     <X size={16} />
@@ -171,10 +174,10 @@ export function QueueView() {
                 )}
                 {j.status === "done" && j.filePath && (
                   <>
-                    <button className="icon" aria-label="Open" title="Open" onClick={() => act(() => api.openFile(j.id))}>
+                    <button className="icon" aria-label={t("Open")} title={t("Open")} onClick={() => act(() => api.openFile(j.id))}>
                       <Play size={16} />
                     </button>
-                    <button className="icon" aria-label="Show in folder" title="Show in folder" onClick={() => act(() => api.revealFile(j.id))}>
+                    <button className="icon" aria-label={t("Show in folder")} title={t("Show in folder")} onClick={() => act(() => api.revealFile(j.id))}>
                       <FolderOpen size={16} />
                     </button>
                   </>
@@ -182,8 +185,8 @@ export function QueueView() {
                 {(j.status === "error" || j.status === "cancelled") && !j.blob && !j.player && (
                   <button
                     className="icon"
-                    aria-label="Retry"
-                    title="Retry"
+                    aria-label={t("Retry")}
+                    title={t("Retry")}
                     onClick={() =>
                       act(async () => {
                         const next = await api.retryDownload(j.id);
@@ -201,8 +204,8 @@ export function QueueView() {
                 {!ACTIVE.has(j.status) && (
                   <button
                     className="icon"
-                    aria-label="Remove from list"
-                    title="Remove from list (the file stays)"
+                    aria-label={t("Remove from list")}
+                    title={t("Remove from list (the file stays)")}
                     onClick={() =>
                       act(async () => {
                         await api.removeJob(j.id);

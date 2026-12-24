@@ -49,11 +49,18 @@ pub struct AppState {
     pub doh: Arc<crate::doh::Resolver>,
     /// Google Safe Browsing (optional, user's own key).
     pub safe_browsing: Arc<crate::safebrowsing::Checker>,
+    /// The language the UI is shown in ("en" or "ja"), as the UI resolved it
+    /// (it knows the system language). Used for pages the app draws itself.
+    pub ui_language: RwLock<String>,
 }
 
 impl AppState {
     pub fn settings(&self) -> Settings {
         self.settings.read().expect("settings lock").clone()
+    }
+
+    pub fn japanese(&self) -> bool {
+        self.ui_language.read().map(|l| l.as_str() == "ja").unwrap_or(false)
     }
 }
 

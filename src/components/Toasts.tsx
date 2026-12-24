@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { useApp, type Toast } from "../store";
+import { t as tr } from "../i18n";
 
 const ICON = { info: Info, success: CircleCheck, warn: TriangleAlert, error: CircleX };
 
@@ -43,7 +44,7 @@ function ToastItem({ t, onDismiss }: { t: Toast; onDismiss: () => void }) {
           {t.action.label}
         </button>
       )}
-      <button className="icon" aria-label="Dismiss notification" onClick={onDismiss}>
+      <button className="icon" aria-label={tr("Dismiss notification")} onClick={onDismiss}>
         <X size={14} aria-hidden />
       </button>
     </div>
@@ -65,12 +66,12 @@ export function Toasts() {
   return (
     <>
       <div className="sr-only" role="status" aria-live="polite">
-        {lastPolite ? `${lastPolite.text}${lastPolite.action ? `. ${lastPolite.action.label} is available in the notification.` : ""}` : ""}
+        {lastPolite ? (lastPolite.action ? tr("{text}. {label} is available in the notification.", { text: lastPolite.text, label: lastPolite.action.label }) : lastPolite.text) : ""}
       </div>
       <div className="sr-only" role="alert" aria-live="assertive">
         {lastError?.text ?? ""}
       </div>
-      <section className={overPage ? "toasts over-page" : "toasts"} aria-label="Notifications">
+      <section className={overPage ? "toasts over-page" : "toasts"} aria-label={tr("Notifications")}>
         {toasts.map((t) => (
           <ToastItem key={t.id} t={t} onDismiss={() => dismiss(t.id)} />
         ))}

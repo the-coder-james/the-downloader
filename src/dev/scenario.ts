@@ -447,3 +447,35 @@ export async function runScheduleScenario(fileUrl: string, dir: string) {
     step("done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=lang: switches the app to Japanese, checks the interface
+ * and the warning page the Rust side draws (TDL_DEV_ARG = a blocked site),
+ * then puts the language setting back.
+ */
+export async function runLangScenario(safeUrl: string, badUrl: string) {
+  const step = (s: string) => debugLog(`lang: ${s}`);
+  const tab = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  try {
+    await wait(3000); // lists load
+    await useApp.getState().saveSettings({ ...before, language: "ja" });
+    await wait(500);
+    const nav = [...document.querySelectorAll(".nav-label")].map((e) => e.textContent).join("|");
+    step(`ui: html lang=${document.documentElement.lang} nav=${nav}`);
+    await useApp.getState().openBrowser(safeUrl);
+    await wait(2000);
+    await api.browserNavigate(badUrl);
+    for (let t = 0; t < 40 && !tab()?.title.includes("危険"); t++) await wait(250);
+    step(`warning tab title: "${tab()?.title}"`);
+    await api.browserHistory("back");
+    await wait(1500);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await useApp.getState().saveSettings({ ...before });
+    await wait(300);
+    step(`restored: language=${useApp.getState().settings?.language} html lang=${document.documentElement.lang}`);
+    step("done");
+  }
+}

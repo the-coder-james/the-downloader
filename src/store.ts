@@ -19,6 +19,14 @@ import {
 } from "./lib/api";
 import { host } from "./lib/format";
 import { debugLog } from "./lib/log";
+import { resolveLang, setLang, t } from "./i18n";
+
+/** Shows the interface in the language the settings ask for, and tells the Rust side. */
+function applyLanguage(settings: Settings | null) {
+  const lang = resolveLang(settings?.language);
+  setLang(lang);
+  void api.setUiLanguage(lang).catch(() => {});
+}
 
 export type View = "download" | "browser" | "queue" | "settings";
 
@@ -107,8 +115,8 @@ export const useApp = create<AppStore>((set, get) => ({
       const prev = get().jobs[e.payload.id];
       set((s) => ({ jobs: { ...s.jobs, [e.payload.id]: e.payload } }));
       if (prev && prev.status !== e.payload.status) {
-        if (e.payload.status === "done") get().notify({ kind: "success", text: `Downloaded: ${e.payload.title}` });
-        if (e.payload.status === "error") get().notify({ kind: "error", text: `Failed: ${e.payload.title}` });
+        if (e.payload.status === "done") get().notify({ kind: "success", text: t("Downloaded: {title}", { title: e.payload.title }) });
+        if (e.payload.status === "error") get().notify({ kind: "error", text: t("Failed: {title}", { title: e.payload.title }) });
       }
     });
     await listen<DetectedMedia>("media-detected", (e) => {
@@ -124,8 +132,8 @@ export const useApp = create<AppStore>((set, get) => ({
       const url = e.payload.url;
       get().notify({
         kind: "info",
-        text: `You copied a video link: ${shortUrl(url)}`,
-        action: { label: "Download it", run: () => get().downloadLink(url) },
+        text: t("You copied a video link: {url}", { url: shortUrl(url) }),
+        action: { label: t("Download it"), run: () => get().downloadLink(url) },
       });
     });
     await listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload }));
@@ -135,7 +143,8 @@ export const useApp = create<AppStore>((set, get) => ({
       if (p.stage === "done" || p.stage === "error") void get().refreshTools();
     });
     await listen<{ name: ToolName; version: string | null }>("tool-updated", (e) => {
-      get().notify({ kind: "success", text: `${e.payload.name} was updated${e.payload.version ? ` to ${e.payload.version}` : ""}` });
+      const { name, version } = e.payload;
+      get().notify({ kind: "success", text: version ? t("{name} was updated to {version}", { name, version }) : t("{name} was updated", { name }) });
       void get().refreshTools();
     });
     await listen<{ pageUrl: string; keySystem: string | null }>("drm-detected", (e) => {
@@ -145,15 +154,15 @@ export const useApp = create<AppStore>((set, get) => ({
       const { url, reason } = e.payload;
       const notify = get().notify;
       if (reason === "malware") {
-        notify({ kind: "error", text: `Blocked a dangerous site: ${host(url)}` });
+        notify({ kind: "error", text: t("Blocked a dangerous site: {host}", { host: host(url) }) });
       } else if (reason === "popup") {
         notify({
           kind: "info",
-          text: `Blocked a pop-up to ${host(url)}`,
-          action: { label: "Open it", run: () => void api.browserNavigate(url) },
+          text: t("Blocked a pop-up to {host}", { host: host(url) }),
+          action: { label: t("Open it"), run: () => void api.browserNavigate(url) },
         });
       } else if (reason === "download") {
-        notify({ kind: "warn", text: `Blocked a file download from ${host(url)}. Only videos are downloaded.` });
+        notify({ kind: "warn", text: t("Blocked a file download from {host}. Only videos are downloaded.", { host: host(url) }) });
       }
     });
 
@@ -165,6 +174,7 @@ export const useApp = create<AppStore>((set, get) => ({
         api.blockerStatus(),
         api.browserState(),
       ]);
+      applyLanguage(settings);
       set({
         settings,
         browser,
@@ -193,8 +203,9 @@ export const useApp = create<AppStore>((set, get) => ({
   saveSettings: async (s) => {
     try {
       const saved = await api.saveSettings(s);
+      applyLanguage(saved);
       set({ settings: saved });
-      get().notify({ kind: "success", text: "Settings saved" });
+      get().notify({ kind: "success", text: t("Settings saved") });
       void get().refreshTools();
     } catch (e) {
       get().notify({ kind: "error", text: errorText(e) });
@@ -215,7 +226,7 @@ export const useApp = create<AppStore>((set, get) => ({
     for (const name of names) {
       try {
         const version = await api.installTool(name);
-        get().notify({ kind: "success", text: `Installed ${name}${version ? ` ${version}` : ""}` });
+        get().notify({ kind: "success", text: version ? t("Installed {name} {version}", { name, version }) : t("Installed {name}", { name }) });
       } catch (e) {
         ok = false;
         get().notify({ kind: "error", text: `${name}: ${errorText(e)}` });
@@ -273,7 +284,7 @@ export const useApp = create<AppStore>((set, get) => ({
     const on = get().places.bookmarks.some((b) => b.url === url);
     try {
       await (on ? api.bookmarkRemove(url) : api.bookmarkAdd(url, title));
-      get().notify({ kind: "success", text: on ? "Bookmark removed" : "Bookmarked" });
+      get().notify({ kind: "success", text: on ? t("Bookmark removed") : t("Bookmarked") });
     } catch (e) {
       get().notify({ kind: "error", text: errorText(e) });
     }

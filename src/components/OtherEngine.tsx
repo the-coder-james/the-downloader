@@ -3,6 +3,8 @@ import { Download, LoaderCircle, Wrench } from "lucide-react";
 import { api, errorText } from "../lib/api";
 import { useApp } from "../store";
 import { ToolProgressBar } from "./ToolProgressBar";
+import { t } from "../i18n";
+import { tx } from "../i18n/react";
 
 /** True for an HLS, DASH or Smooth Streaming address. */
 export function isStreamUrl(url: string): boolean {
@@ -35,7 +37,7 @@ export function OtherEngine({ url, referer, title, onQueued }: Props) {
     try {
       const job = await api.startDownload({ url, referer, title, quality: "best", engine: "nre" });
       useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
-      notify({ kind: "info", text: `Added to downloads: ${job.title}`, action: { label: "View", run: () => setView("queue") } });
+      notify({ kind: "info", text: t("Added to downloads: {title}", { title: job.title }), action: { label: t("View"), run: () => setView("queue") } });
       onQueued?.();
     } catch (e) {
       notify({ kind: "error", text: errorText(e) });
@@ -48,20 +50,20 @@ export function OtherEngine({ url, referer, title, onQueued }: Props) {
     <div className="other-engine">
       <Wrench size={18} aria-hidden />
       <div>
-        <p><b>Try the other engine.</b> N_m3u8DL-RE reads some HLS and DASH streams yt-dlp can't.</p>
+        <p>{tx("{b} N_m3u8DL-RE reads some HLS and DASH streams yt-dlp can't.", { b: <b>{t("Try the other engine.")}</b> })}</p>
         <p className="muted small">
-          It always takes the best quality. DRM-protected streams are refused.
-          {!tool.path && " It is downloaded from its official releases and checked against its published checksum first."}
+          {t("It always takes the best quality. DRM-protected streams are refused.")}
+          {!tool.path && t(" It is downloaded from its official releases and checked against its published checksum first.")}
         </p>
         {progress && <ToolProgressBar p={progress} />}
       </div>
       {tool.path ? (
         <button onClick={download} disabled={busy}>
-          {busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />} Download with N_m3u8DL-RE
+          {busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />} {t("Download with N_m3u8DL-RE")}
         </button>
       ) : (
         <button onClick={() => void installTools(["N_m3u8DL-RE"])} disabled={!!progress || tool.installing}>
-          {progress || tool.installing ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />} Install N_m3u8DL-RE
+          {progress || tool.installing ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />} {t("Install N_m3u8DL-RE")}
         </button>
       )}
     </div>

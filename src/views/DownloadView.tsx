@@ -4,6 +4,8 @@ import { ProbeCard } from "../components/ProbeCard";
 import { ToolsSetup } from "../components/ToolsSetup";
 import { OtherEngine, isStreamUrl } from "../components/OtherEngine";
 import { useApp } from "../store";
+import { t } from "../i18n";
+import { tx } from "../i18n/react";
 
 /** "master" from ".../master.m3u8", for a title. */
 function fileNameOf(url: string): string {
@@ -40,16 +42,16 @@ export function DownloadView() {
   return (
     <div className="view">
       <header className="view-head">
-        <h1>Download from a link</h1>
+        <h1>{t("Download from a link")}</h1>
         <p className="muted">
-          Paste the address of a page with a video, or of the stream itself (.m3u8, .mpd, .mp4).
+          {t("Paste the address of a page with a video, or of the stream itself (.m3u8, .mpd, .mp4).")}
         </p>
       </header>
 
       <ToolsSetup />
 
       <form className="url-form" onSubmit={submit}>
-        <label className="sr-only" htmlFor="url">Video or page address</label>
+        <label className="sr-only" htmlFor="url">{t("Video or page address")}</label>
         <div className="input-icon">
           <Link size={16} aria-hidden />
           <input
@@ -66,14 +68,14 @@ export function DownloadView() {
         </div>
         <button className="primary" type="submit" disabled={probe.loading || !input.trim()}>
           {probe.loading ? <LoaderCircle size={16} className="spin" /> : <Search size={16} />}
-          Find video
+          {t("Find video")}
         </button>
       </form>
 
       {probe.loading && (
         <div className="card empty">
           <LoaderCircle className="spin" size={28} />
-          <p>Asking yt-dlp what's at this address…</p>
+          <p>{t("Asking yt-dlp what's at this address…")}</p>
         </div>
       )}
 
@@ -82,14 +84,16 @@ export function DownloadView() {
           <TriangleAlert size={28} />
           <p className="pre-line">{probe.error}</p>
           <p className="muted small">
-            Some sites only reveal the video while it plays. Open the page in the built-in browser, play the
-            video, and click <b>Download this video</b> on it.
+            {tx(
+              "Some sites only reveal the video while it plays. Open the page in the built-in browser, play the video, and click {b} on it.",
+              { b: <b>{t("Download this video")}</b> },
+            )}
           </p>
           <div className="row">
             <button onClick={() => { void openBrowser(probe.url); setView("browser"); }}>
-              <Globe size={16} /> Open in the browser
+              <Globe size={16} /> {t("Open in the browser")}
             </button>
-            <button className="ghost" onClick={resetProbe}>Clear</button>
+            <button className="ghost" onClick={resetProbe}>{t("Clear")}</button>
           </div>
         </div>
       )}
@@ -104,18 +108,19 @@ export function DownloadView() {
           <div className="how-item">
             <Link size={20} />
             <div>
-              <h2 className="h3">Paste a link</h2>
-              <p className="muted small">Works with the 1,800+ sites yt-dlp supports, and with direct stream links.</p>
+              <h2 className="h3">{t("Paste a link")}</h2>
+              <p className="muted small">{t("Works with the 1,800+ sites yt-dlp supports, and with direct stream links.")}</p>
             </div>
           </div>
           <div className="how-item">
             <MousePointerClick size={20} />
             <div>
-              <h2 className="h3">Or click the video</h2>
+              <h2 className="h3">{t("Or click the video")}</h2>
               <p className="muted small">
-                For "blob:" videos and sites yt-dlp doesn't know, browse to the page in the{" "}
-                <button className="link" onClick={() => setView("browser")}>built-in browser</button> and click the
-                video. The app finds the stream behind it.
+                {tx(
+                  'For "blob:" videos and sites yt-dlp doesn\'t know, browse to the page in the {browser} and click the video. The app finds the stream behind it.',
+                  { browser: <button className="link" onClick={() => setView("browser")}>{t("built-in browser")}</button> },
+                )}
               </p>
             </div>
           </div>

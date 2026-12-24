@@ -3,6 +3,8 @@ import { Download, Wrench } from "lucide-react";
 import type { ToolName } from "../lib/api";
 import { useApp } from "../store";
 import { ToolProgressBar } from "./ToolProgressBar";
+import { list, t } from "../i18n";
+import { tx } from "../i18n/react";
 
 /**
  * First-run card: shown while yt-dlp or ffmpeg is missing. Offers to download
@@ -40,11 +42,14 @@ export function ToolsSetup() {
       <div className="setup-head">
         <Wrench size={22} aria-hidden />
         <div>
-          <h2 id="setup-title">One more step: get the download tools</h2>
+          <h2 id="setup-title">{t("One more step: get the download tools")}</h2>
           <p className="muted small">
-            The Downloader uses {missing.map((t) => t.name).join(" and ")} to fetch and join videos, and{" "}
-            {missing.length === 1 ? "it isn't" : "they aren't"} on this computer yet. The app can download the official
-            builds for you and check each one against its published checksum. About 100–200 MB, depending on your system.
+            {t(
+              missing.length === 1
+                ? "The Downloader uses {tools} to fetch and join videos, and it isn't on this computer yet. The app can download the official builds for you and check each one against its published checksum. About 100–200 MB, depending on your system."
+                : "The Downloader uses {tools} to fetch and join videos, and they aren't on this computer yet. The app can download the official builds for you and check each one against its published checksum. About 100–200 MB, depending on your system.",
+              { tools: list(missing.map((x) => x.name)) },
+            )}
           </p>
         </div>
       </div>
@@ -58,7 +63,7 @@ export function ToolsSetup() {
                 <ToolProgressBar p={progress[name]!} />
               ) : (
                 <span className="muted small">
-                  {tools.find((t) => t.name === name)?.path ? "Installed" : "Waiting"}
+                  {tools.find((x) => x.name === name)?.path ? t("Installed") : t("Waiting")}
                 </span>
               )}
             </li>
@@ -66,17 +71,20 @@ export function ToolsSetup() {
         </ul>
       ) : manageable.length < missing.length ? (
         <p className="bad small">
-          There is no ready-made download for this system. Install {missing.map((t) => t.name).join(" and ")}{" "}
-          yourself, then check again in <button className="link" onClick={() => setView("settings")}>Settings</button>.
+          {tx(
+            "There is no ready-made download for this system. Install {tools} yourself, then check again in {settings}.",
+            { settings: <button className="link" onClick={() => setView("settings")}>{t("Settings")}</button> },
+            { tools: list(missing.map((x) => x.name)) },
+          )}
         </p>
       ) : (
         <div className="row-between">
           <label className="switch small">
             <input type="checkbox" checked={withDeno} onChange={(e) => setWithDeno(e.target.checked)} disabled={!deno || !!deno.path} />
-            Also get Deno (needed for YouTube)
+            {t("Also get Deno (needed for YouTube)")}
           </label>
           <button className="primary" onClick={install} disabled={wanted.length === 0}>
-            <Download size={16} /> Download tools
+            <Download size={16} /> {t("Download tools")}
           </button>
         </div>
       )}

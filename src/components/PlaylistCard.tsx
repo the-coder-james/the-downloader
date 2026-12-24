@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, ListVideo, Music } from "lucide-react";
 import { api, errorText, type Playlist, type ProbeResult, type Quality } from "../lib/api";
-import { PRESETS, duration } from "../lib/format";
+import { PRESETS, duration, presetLabel } from "../lib/format";
+import { plural, t } from "../i18n";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
 
@@ -62,9 +63,9 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
         kind: n === picked.length ? "info" : "warn",
         text:
           n === picked.length
-            ? `Added ${n} video${n === 1 ? "" : "s"} to downloads`
-            : `Added ${n} of ${picked.length} videos; the others have addresses that can't be downloaded`,
-        action: { label: "View", run: () => setView("queue") },
+            ? plural(n, "Added {n} video to downloads", "Added {n} videos to downloads")
+            : t("Added {n} of {total} videos; the others have addresses that can't be downloaded", { n, total: picked.length }),
+        action: { label: t("View"), run: () => setView("queue") },
       });
       onQueued?.();
     } catch (e) {
@@ -75,8 +76,10 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
   }
 
   const count = playlist.truncated
-    ? `First ${entries.length}${playlist.total ? ` of ${playlist.total}` : ""} videos`
-    : `${entries.length} video${entries.length === 1 ? "" : "s"}`;
+    ? playlist.total
+      ? t("First {n} of {total} videos", { n: entries.length, total: playlist.total })
+      : t("First {n} videos", { n: entries.length })
+    : plural(entries.length, "{n} video", "{n} videos");
 
   return (
     <div className="probe-card">
@@ -93,16 +96,16 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
           <p className="muted">{[result.uploader, result.extractor].filter(Boolean).join(" · ")}</p>
           <div className="chips">
             <span className="chip">
-              <ListVideo size={12} aria-hidden /> Playlist · {count}
+              <ListVideo size={12} aria-hidden /> {t("Playlist · {count}", { count })}
             </span>
           </div>
         </div>
       </div>
 
       <div className="field">
-        <span className="label" aria-hidden>Quality</span>
+        <span className="label" aria-hidden>{t("Quality")}</span>
         <Segmented
-          label="Quality"
+          label={t("Quality")}
           value={quality}
           onChange={setQuality}
           options={PRESETS.map((p) => ({
@@ -110,25 +113,26 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
             label: (
               <>
                 {p.value === "audio" ? <Music size={13} aria-hidden /> : null}
-                {p.label}
+                {presetLabel(p.value)}
               </>
             ),
           }))}
         />
-        <p className="muted small">Each video gets the closest quality it has.</p>
+        <p className="muted small">{t("Each video gets the closest quality it has.")}</p>
       </div>
 
       <div className="field playlist-field">
         <div className="playlist-tools">
           <label className="switch">
             <input ref={allRef} type="checkbox" checked={all} onChange={() => setChosen(all ? new Set() : new Set(entries.map((e) => e.url)))} />
-            Choose all
+            {t("Choose all")}
           </label>
           <span className="muted small" aria-live="polite">
-            {chosen.size} of {entries.length} chosen{chosenTime ? ` · ${duration(chosenTime)}` : ""}
+            {t("{n} of {total} chosen", { n: chosen.size, total: entries.length })}
+            {chosenTime ? ` · ${duration(chosenTime)}` : ""}
           </span>
         </div>
-        <ul className="playlist" aria-label="Videos in the playlist">
+        <ul className="playlist" aria-label={t("Videos in the playlist")}>
           {entries.map((e, i) => (
             <li key={e.url}>
               <label>
@@ -142,14 +146,14 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
         </ul>
         <label className="switch">
           <input type="checkbox" checked={useFolder} onChange={(e) => setUseFolder(e.target.checked)} />
-          Save them in a folder named “{result.title}”
+          {t("Save them in a folder named “{name}”", { name: result.title })}
         </label>
       </div>
 
       <div className="actions">
-        <span className="muted small">Saves to {settings?.downloadDir || "your Downloads folder"}</span>
+        <span className="muted small">{t("Saves to {dir}", { dir: settings?.downloadDir || t("your Downloads folder") })}</span>
         <button className="primary" onClick={download} disabled={busy || none}>
-          <Download size={16} aria-hidden /> Download {chosen.size} video{chosen.size === 1 ? "" : "s"}
+          <Download size={16} aria-hidden /> {plural(chosen.size, "Download {n} video", "Download {n} videos")}
         </button>
       </div>
     </div>

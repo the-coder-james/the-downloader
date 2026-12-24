@@ -23,6 +23,7 @@ npm run build           # type-check + production UI build into dist/
 npm run test:rust       # cargo test
 npm run a11y            # accessibility: axe-core on every screen + keyboard checks (needs Chrome/Edge; CHROME_PATH to override)
 npm run test:detector   # the injected media detector, in headless Chrome against a local test site
+npm run test:i18n       # translations: placeholders, unused keys, Rust messages still in the source, the extension's _locales
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 cd src-tauri && cargo test -- --ignored real_tool_downloads --nocapture   # real tool downloads (network)
 npm run tauri build     # installers for this OS, in src-tauri/target/release/bundle/
@@ -39,6 +40,9 @@ npm run tauri build     # installers for this OS, in src-tauri/target/release/bu
 - `?view=settings`
 - `?setup=1`: first run, with yt-dlp and ffmpeg missing
 - `?view=browser&empty=1`: Browser view with no tab open
+- `?crash=1`: the error screen ("Something went wrong")
+- `?view=settings&crashes=1`: Settings with two saved crash reports
+- `&lang=ja` on any of these: the screen in Japanese
 
 The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent, so it never ships.
 
@@ -58,6 +62,9 @@ TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=cblock npm run tauri dev
   # with a local page that loads /js/flyad.js and /js/normal.js and writes the result in its title (macOS)
 TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=danger TDL_DEV_ARG="http://<a domain on the URLhaus list>/" npm run tauri dev
 TDL_DEV_OPEN="http://127.0.0.1:1/" TDL_DEV_SCENARIO=lists npm run tauri dev               # switch two optional lists on and off
+TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=lang TDL_DEV_ARG="http://<a domain on the URLhaus list>/" npm run tauri dev
+  # switches to Japanese, checks the interface and the warning page's tab title, then sets the language back
+TDL_DEV_OPEN="about:blank" TDL_DEV_SCENARIO=crash npm run tauri dev                         # the error screen; saves a real UI crash report
 TDL_DEV_OPEN="http://127.0.0.1:8765/clip.mp4" TDL_DEV_SCENARIO=schedule TDL_DEV_DIR=/tmp/tdl-sched npm run tauri dev
   # schedules a trimmed download in 8 s and another in 75 s; restart the app to check the second still starts
   # (it leaves the download folder on TDL_DEV_DIR: back up settings.json first)
@@ -90,6 +97,7 @@ The app log then shows each scenario step, each layout change and where each tab
 │   ├── store.ts             zustand store + Tauri event listeners
 │   ├── lib/api.ts           typed command wrappers (mirror of Rust types)
 │   ├── lib/format.ts        bytes, durations, format labels
+│   ├── i18n/                t(), tx(), tr(); Japanese text in ja/ (ADR-0017)
 │   ├── components/          Sidebar, ProbeCard, PickDialog, Toasts
 │   ├── views/               DownloadView, BrowserView, QueueView, SettingsView
 │   ├── dev/mock.ts          browser-only preview data
@@ -102,6 +110,14 @@ The app log then shows each scenario step, each layout change and where each tab
 ├── assets/app-icon.svg      source for `npx tauri icon`
 └── .nvmrc
 ```
+
+## Adding text to the interface
+
+Write the English text in the code through `t()` from `src/i18n` (or `tx()` from `src/i18n/react` when it has an element inside), and add the same key with its Japanese text to the right file in `src/i18n/ja/`. `npm run typecheck` fails until you do. Use `{name}` placeholders rather than joining pieces, so Japanese can order them; `plural()` for counts.
+
+A new message from the Rust side that people will see: add it to `src/i18n/backend.ts` (exact text, or a pattern when part of it varies). Extension text goes into both `extension/_locales/*/messages.json`.
+
+The Japanese text was not written by a native speaker. Before a release, have one review `src/i18n/ja/`, `backend.ts`, the Japanese parts of `browser.rs` (warning page), `safebrowsing.rs` (`describe_ja`), `detector.js` (button) and `extension/_locales/ja`.
 
 ## Adding a command
 
@@ -116,7 +132,8 @@ The app log then shows each scenario step, each layout change and where each tab
 |---|---|
 | Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin; a real VP9 MediaSource in a cross-origin iframe: picked with its URL, recording sends the stored init segment first, then appends in order, ends at end of stream or on stop, an EME player is refused with no data, other origins never see the request |
 | Browser extension (`scripts/extension.test.mjs`) | In real Chrome: fixed ID, per-tab detection (stream and file kept, segment skipped, new page resets), classification, native messaging to the app's binary in connector mode (registered in a throwaway profile). Needs `cargo build` first |
-| UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
+| Translations (`scripts/i18n.test.mjs`) | Japanese texts keep the placeholders of their keys, nothing empty, no key unused or defined twice differently, every translated Rust message still in the Rust source, `tr()` on real advice and on unknown text, the extension's `_locales` match and are all used |
+| UI accessibility (`scripts/a11y.mjs`) | axe-core on 27 screens (8 of them in Japanese, plus the error screen) × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
 | `ytdlp.rs` | Download options become arguments (and bad values never do), sections and name presets (no folders). Format selectors (also with an audio language), probe parsing, DRM filtering, subtitles and audio languages, flat playlists, `--` separator, invalid format ids and language codes, subtitle and subfolder arguments |
@@ -133,6 +150,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | `cblock.rs` | Conversion keeps network rules only with exceptions after blocks, nothing to convert, identifiers follow the list text; `real_lists_convert` (ignored) converts the downloaded lists within WebKit's limit |
 | `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
 | `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
+| `crashlog.rs` | Web addresses and paths removed from reports while the app's own code locations and Rust source files stay; only the newest 20 kept |
 | `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
 | `errors.rs` | Advice for 11 real yt-dlp error lines; unknown errors pass through |
 | `state.rs` | Slot limiter: raising and lowering the limit while jobs wait |
@@ -158,6 +176,8 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] With no yt-dlp/ffmpeg on the machine (or a fresh user account): the "Get the download tools" card shows → Download tools → progress for each → the card disappears → a link download works.
 - [ ] Settings → Tools shows "Installed by the app" and versions; "Check for updates" says up to date; "Remove app copy" then "Install" works.
 - [ ] Settings → Help → Copy diagnostics → paste: versions present, no URLs or paths. "Open log folder" opens it.
+- [ ] Settings → Language → 日本語 → Save: the whole interface turns Japanese, with no English left on the main screens. A blocked site shows the Japanese warning page, and pages loaded afterwards show the Japanese "Download this video" button. "Same as the system" follows the OS's language order.
+- [ ] Debug build with `TDL_DEV_OPEN=about:blank TDL_DEV_SCENARIO=crash`: "Something went wrong" shows, a `crash-…-ui.txt` appears in the crash folder with a readable stack, and Settings → Help counts it. Delete it afterwards.
 
 **Link mode**
 - [ ] Paste the MP4 URL → formats shown → Download → file in the folder, "Open" plays it.

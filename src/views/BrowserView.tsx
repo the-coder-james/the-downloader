@@ -4,7 +4,9 @@ import {
   ShieldCheck, Star, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import { api, errorText, type DetectedMedia, type Tab } from "../lib/api";
-import { KIND_LABEL, fileName, host, timeAgo } from "../lib/format";
+import { fileName, host, kindLabel, timeAgo } from "../lib/format";
+import { num, t } from "../i18n";
+import { tx } from "../i18n/react";
 import { activeTab, useApp } from "../store";
 import { ToolsSetup } from "../components/ToolsSetup";
 import { Segmented } from "../components/Segmented";
@@ -70,8 +72,8 @@ function usePageSlot(visible: boolean) {
   return slot;
 }
 
-function tabLabel(t: Tab): string {
-  return t.title || (t.url ? host(t.url) : "New tab");
+function tabLabel(tab: Tab): string {
+  return tab.title || (tab.url ? host(tab.url) : t("New tab"));
 }
 
 export function BrowserView() {
@@ -222,57 +224,57 @@ export function BrowserView() {
 
   return (
     <div className="browser-view">
-      <h1 className="sr-only">Browser</h1>
+      <h1 className="sr-only">{t("Browser")}</h1>
       <ToolsSetup />
 
       {embedded && hasPage && (
         <div className="tabbar">
-          <div role="tablist" aria-label="Open pages" className="tabs">
-            {snap.tabs.map((t, i) => (
-              <div key={t.id} className={`tab ${t.id === snap.active ? "on" : ""}`}>
+          <div role="tablist" aria-label={t("Open pages")} className="tabs">
+            {snap.tabs.map((pageTab, i) => (
+              <div key={pageTab.id} className={`tab ${pageTab.id === snap.active ? "on" : ""}`}>
                 <button
                   ref={(el) => {
-                    tabRefs.current[t.id] = el;
+                    tabRefs.current[pageTab.id] = el;
                   }}
                   role="tab"
-                  aria-selected={t.id === snap.active}
-                  tabIndex={t.id === snap.active ? 0 : -1}
+                  aria-selected={pageTab.id === snap.active}
+                  tabIndex={pageTab.id === snap.active ? 0 : -1}
                   className="tab-title"
-                  title={t.url}
+                  title={pageTab.url}
                   aria-keyshortcuts="Delete"
-                  onClick={() => act(() => api.browserSelectTab(t.id))}
+                  onClick={() => act(() => api.browserSelectTab(pageTab.id))}
                   onKeyDown={(e) => onTabKey(e, i)}
                 >
-                  {t.loading ? <LoaderCircle size={12} className="spin" aria-hidden /> : <Globe size={12} aria-hidden />}
-                  <span>{tabLabel(t)}</span>
+                  {pageTab.loading ? <LoaderCircle size={12} className="spin" aria-hidden /> : <Globe size={12} aria-hidden />}
+                  <span>{tabLabel(pageTab)}</span>
                 </button>
                 {/* Mouse shortcut only; from the keyboard, Delete on the tab (or Ctrl/Cmd+W) closes it. */}
                 <button
                   className="icon tab-close"
                   aria-hidden="true"
                   tabIndex={-1}
-                  title="Close tab"
-                  onClick={() => act(() => api.browserCloseTab(t.id))}
+                  title={t("Close tab")}
+                  onClick={() => act(() => api.browserCloseTab(pageTab.id))}
                 >
                   <X size={12} aria-hidden />
                 </button>
               </div>
             ))}
           </div>
-          <button className="icon" aria-label="New tab" title="New tab (Ctrl/Cmd+T)" onClick={() => act(() => api.browserNewTab())}>
+          <button className="icon" aria-label={t("New tab")} title={t("New tab (Ctrl/Cmd+T)")} onClick={() => act(() => api.browserNewTab())}>
             <Plus size={16} aria-hidden />
           </button>
         </div>
       )}
 
       <form className="browser-bar" onSubmit={go}>
-        <button type="button" className="icon" aria-label="Back" disabled={!hasPage} onClick={() => act(() => api.browserHistory("back"))}>
+        <button type="button" className="icon" aria-label={t("Back")} disabled={!hasPage} onClick={() => act(() => api.browserHistory("back"))}>
           <ArrowLeft size={16} aria-hidden />
         </button>
-        <button type="button" className="icon" aria-label="Forward" disabled={!hasPage} onClick={() => act(() => api.browserHistory("forward"))}>
+        <button type="button" className="icon" aria-label={t("Forward")} disabled={!hasPage} onClick={() => act(() => api.browserHistory("forward"))}>
           <ArrowRight size={16} aria-hidden />
         </button>
-        <button type="button" className="icon" aria-label="Reload" disabled={!hasPage} onClick={() => act(() => api.browserReload())}>
+        <button type="button" className="icon" aria-label={t("Reload")} disabled={!hasPage} onClick={() => act(() => api.browserReload())}>
           {tab?.loading ? <LoaderCircle size={16} className="spin" aria-hidden /> : <RotateCw size={16} aria-hidden />}
         </button>
         <AddressInput
@@ -287,31 +289,31 @@ export function BrowserView() {
             type="button"
             className="icon"
             aria-pressed={bookmarked}
-            aria-label="Bookmark this page"
+            aria-label={t("Bookmark this page")}
             aria-keyshortcuts="Control+D Meta+D"
-            title={bookmarked ? "Remove bookmark (Ctrl/Cmd+D)" : "Bookmark this page (Ctrl/Cmd+D)"}
+            title={bookmarked ? t("Remove bookmark (Ctrl/Cmd+D)") : t("Bookmark this page (Ctrl/Cmd+D)")}
             onClick={bookmarkPage}
           >
             <Star size={16} aria-hidden className={bookmarked ? "star-on" : ""} />
           </button>
         )}
         <button type="submit" className="primary">
-          <Globe size={16} aria-hidden /> {hasPage ? "Go" : "Open"}
+          <Globe size={16} aria-hidden /> {hasPage ? t("Go") : t("Open")}
         </button>
         {hasPage && (
           <>
-            <div className="zoom" role="group" aria-label="Page zoom">
-              <button type="button" className="icon" aria-label="Zoom out" onClick={() => act(() => api.browserZoom("out"))}>
+            <div className="zoom" role="group" aria-label={t("Page zoom")}>
+              <button type="button" className="icon" aria-label={t("Zoom out")} onClick={() => act(() => api.browserZoom("out"))}>
                 <Minus size={14} aria-hidden />
               </button>
-              <button type="button" className="zoom-level" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset`} onClick={() => act(() => api.browserZoom("reset"))}>
+              <button type="button" className="zoom-level" aria-label={t("Zoom {pct}%, reset", { pct: Math.round(zoom * 100) })} onClick={() => act(() => api.browserZoom("reset"))}>
                 {Math.round(zoom * 100)}%
               </button>
-              <button type="button" className="icon" aria-label="Zoom in" onClick={() => act(() => api.browserZoom("in"))}>
+              <button type="button" className="icon" aria-label={t("Zoom in")} onClick={() => act(() => api.browserZoom("in"))}>
                 <Plus size={14} aria-hidden />
               </button>
             </div>
-            <button type="button" className="icon" aria-label="Open in your web browser" title="Open in your web browser" onClick={() => act(() => api.browserOpenExternal())}>
+            <button type="button" className="icon" aria-label={t("Open in your web browser")} title={t("Open in your web browser")} onClick={() => act(() => api.browserOpenExternal())}>
               <ExternalLink size={16} aria-hidden />
             </button>
           </>
@@ -321,7 +323,7 @@ export function BrowserView() {
       {hasPage && drmPages.includes(pageUrl) && (
         <div className="notice warn">
           <TriangleAlert size={16} aria-hidden />
-          This page uses DRM. Protected videos can't be downloaded; unprotected ones on the page still can.
+          {t("This page uses DRM. Protected videos can't be downloaded; unprotected ones on the page still can.")}
         </div>
       )}
 
@@ -330,13 +332,22 @@ export function BrowserView() {
           {!hasPage ? (
             <div className="start">
               <Globe size={36} aria-hidden />
-              <h2>Browse to a video</h2>
+              <h2>{t("Browse to a video")}</h2>
               <p className="muted">
-                Type an address or a search above. Play the video, then click <b>Download this video</b> on it or press{" "}
-                <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>. Streams the page loads appear on the right.
+                {tx(
+                  "Type an address or a search above. Play the video, then click {b} on it or press {keys}. Streams the page loads appear on the right.",
+                  {
+                    b: <b>{t("Download this video")}</b>,
+                    keys: (
+                      <>
+                        <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>
+                      </>
+                    ),
+                  },
+                )}
               </p>
               <button className="primary" onClick={() => void openBrowser()}>
-                <Globe size={16} aria-hidden /> Open the home page
+                <Globe size={16} aria-hidden /> {t("Open the home page")}
               </button>
               <QuickLinks onOpen={openPage} />
             </div>
@@ -345,7 +356,7 @@ export function BrowserView() {
               <Globe size={36} aria-hidden />
               <h2>{tab?.title || pageHost}</h2>
               <p className="muted">
-                The page is open in its own window. You can show pages here instead: Settings → Browser → "Show pages".
+                {t('The page is open in its own window. You can show pages here instead: Settings → Browser → "Show pages".')}
               </p>
             </div>
           ) : suggesting ? null : (
@@ -355,11 +366,11 @@ export function BrowserView() {
           )}
         </div>
 
-        <aside className="browser-side" aria-label="Found media">
-          <div className="shield small" title="Blocked since the app started">
+        <aside className="browser-side" aria-label={t("Found media")}>
+          <div className="shield small" title={t("Blocked since the app started")}>
             <ShieldCheck size={15} aria-hidden className={blocker?.adsEnabled || blocker?.malwareEnabled ? "ok" : "muted"} />
-            <span>{blocker?.blockedAds ?? 0} ads & trackers</span>
-            <span className={blocker?.blockedMalware ? "bad" : ""}>{blocker?.blockedMalware ?? 0} threats</span>
+            <span>{t("{n} ads & trackers", { n: num(blocker?.blockedAds ?? 0) })}</span>
+            <span className={blocker?.blockedMalware ? "bad" : ""}>{t("{n} threats", { n: num(blocker?.blockedMalware ?? 0) })}</span>
           </div>
           {hasPage && pageHost && settings && (
             <button
@@ -371,25 +382,25 @@ export function BrowserView() {
                 void useApp.getState().saveSettings({ ...settings, adAllowlist: allow }).then(() => api.browserReload());
               }}
             >
-              {adsAllowedHere ? `Block ads on ${pageHost}` : `Allow ads on ${pageHost}`}
+              {adsAllowedHere ? t("Block ads on {host}", { host: pageHost }) : t("Allow ads on {host}", { host: pageHost })}
             </button>
           )}
 
           {hasPage && (
             <button className="primary" onClick={getFromPage}>
-              <Download size={16} aria-hidden /> Get video from this page
+              <Download size={16} aria-hidden /> {t("Get video from this page")}
             </button>
           )}
 
           <Segmented
             small
-            label="Side panel"
+            label={t("Side panel")}
             value={panel}
             onChange={setPanel}
             options={[
-              { value: "media", label: "Media" },
-              { value: "bookmarks", label: "Bookmarks" },
-              { value: "history", label: "History" },
+              { value: "media", label: t("Media") },
+              { value: "bookmarks", label: t("Bookmarks") },
+              { value: "history", label: t("History") },
             ]}
           />
 
@@ -398,10 +409,10 @@ export function BrowserView() {
           ) : (
           <>
           <div className="side-head">
-            <h2>Found media</h2>
+            <h2>{t("Found media")}</h2>
             <button
               className="icon"
-              aria-label="Clear found media"
+              aria-label={t("Clear found media")}
               onClick={() => act(async () => {
                 await api.clearDetected();
                 useApp.setState({ detected: [] });
@@ -412,35 +423,35 @@ export function BrowserView() {
           </div>
           <Segmented
             small
-            label="Show media from"
+            label={t("Show media from")}
             value={scope}
             onChange={setScope}
             options={[
-              { value: "page", label: "This page" },
-              { value: "all", label: "All pages" },
+              { value: "page", label: t("This page") },
+              { value: "all", label: t("All pages") },
             ]}
           />
 
           {list.length === 0 ? (
             <div className="empty small">
               <MousePointerClick size={22} aria-hidden />
-              <p>{hasPage ? "Nothing found on this page yet." : "Open a page to start."}</p>
-              <p className="muted small">Press play: many players only fetch the video when it starts.</p>
+              <p>{hasPage ? t("Nothing found on this page yet.") : t("Open a page to start.")}</p>
+              <p className="muted small">{t("Press play: many players only fetch the video when it starts.")}</p>
             </div>
           ) : (
             <ul className="media-list compact">
               {list.map((d) => (
                 <li key={d.id}>
                   <div className="media-text">
-                    <span className={`badge ${d.kind}`}>{KIND_LABEL[d.kind]}</span>
+                    <span className={`badge ${d.kind}`}>{kindLabel(d.kind)}</span>
                     <span className="media-name" title={d.url}>{fileName(d.url)}</span>
                     <span className="muted small">
                       {host(d.url)} · {scope === "all" ? `${d.pageTitle || host(d.pageUrl)} · ` : ""}
                       {timeAgo(d.detectedAt)}
                     </span>
                   </div>
-                  <button onClick={() => getMedia(d)} aria-label={`Get ${KIND_LABEL[d.kind]} ${fileName(d.url)}`}>
-                    <Download size={15} aria-hidden /> Get
+                  <button onClick={() => getMedia(d)} aria-label={t("Get {kind} {name}", { kind: kindLabel(d.kind), name: fileName(d.url) })}>
+                    <Download size={15} aria-hidden /> {t("Get")}
                   </button>
                 </li>
               ))}
@@ -472,13 +483,13 @@ function QuickLinks({ onOpen }: { onOpen: (url: string) => void }) {
     <div className="quick-links">
       {bookmarks.length > 0 && (
         <section aria-labelledby="ql-bookmarks">
-          <h3 id="ql-bookmarks">Bookmarks</h3>
+          <h3 id="ql-bookmarks">{t("Bookmarks")}</h3>
           <ul>{bookmarks.map((b) => link(b.url, b.title, <Star size={14} aria-hidden className="star-on" />))}</ul>
         </section>
       )}
       {recent.length > 0 && (
         <section aria-labelledby="ql-recent">
-          <h3 id="ql-recent">Recently visited</h3>
+          <h3 id="ql-recent">{t("Recently visited")}</h3>
           <ul>{recent.map((v) => link(v.url, v.title, <Clock size={14} aria-hidden />))}</ul>
         </section>
       )}

@@ -57,7 +57,11 @@ pub struct Settings {
     pub download_proxy: String,
     /// File name pattern: "title-id", "title", "uploader-title" or "date-title".
     pub file_names: String,
+    /// Interface language: "system" (follow the OS), "en" or "ja".
+    pub language: String,
 }
+
+pub const LANGUAGES: &[&str] = &["system", "en", "ja"];
 
 pub const FILE_NAMES: &[&str] = &["title-id", "title", "uploader-title", "date-title"];
 
@@ -104,6 +108,7 @@ impl Default for Settings {
             rate_limit: String::new(),
             download_proxy: String::new(),
             file_names: "title-id".into(),
+            language: "system".into(),
         }
     }
 }
@@ -138,6 +143,9 @@ impl Settings {
         }
         if !FILE_NAMES.contains(&self.file_names.as_str()) {
             self.file_names = d.file_names.clone();
+        }
+        if !LANGUAGES.contains(&self.language.as_str()) {
+            self.language = d.language.clone();
         }
         if self.dns_over_https != "off" && !crate::doh::provider_ids().contains(&self.dns_over_https.as_str()) {
             self.dns_over_https = "off".into();
@@ -214,9 +222,10 @@ mod tests {
 
     #[test]
     fn sanitize_drops_bad_values() {
-        let mut s = Settings { rate_limit: "fast".into(), download_proxy: "nope".into(), file_names: "../x".into(), ..Settings::default() };
+        let mut s = Settings { rate_limit: "fast".into(), download_proxy: "nope".into(), file_names: "../x".into(), language: "xx".into(), ..Settings::default() };
         s.sanitize();
         assert!(s.rate_limit.is_empty() && s.download_proxy.is_empty());
         assert_eq!(s.file_names, "title-id");
+        assert_eq!(s.language, "system");
     }
 }

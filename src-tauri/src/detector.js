@@ -43,6 +43,14 @@
   var recent = [];
   var reports = 0;
   var overlayEnabled = true;
+  // The interface language, filled in when the script is injected (browser.rs)
+  // and refreshed from page_config. Only the overlay button has text.
+  var ja = '__TDL_LANG__' === 'ja';
+  function label(which) {
+    if (which === 'sent') return ja ? '\u2713  The Downloader \u306B\u9001\u308A\u307E\u3057\u305F' : '\u2713  Sent to The Downloader';
+    if (which === 'title') return ja ? '\u3053\u306E\u52D5\u753B\u3092 The Downloader \u306B\u9001\u308B\uFF08Alt+Shift+D\uFF09' : 'Send this video to The Downloader (Alt+Shift+D)';
+    return ja ? '\u2B07  \u3053\u306E\u52D5\u753B\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9' : '\u2B07  Download this video';
+  }
 
   function invoke(cmd, args) {
     var t = window.__TAURI_INTERNALS__;
@@ -492,8 +500,8 @@
     var root = host.attachShadow({ mode: 'closed' });
     btn = document.createElement('button');
     btn.type = 'button';
-    btn.title = 'Send this video to The Downloader (Alt+Shift+D)';
-    btn.textContent = '\u2B07  Download this video';
+    btn.title = label('title');
+    btn.textContent = label('button');
     css(btn, {
       all: 'initial',
       position: 'fixed',
@@ -639,9 +647,9 @@
       duration: isFinite(v.duration) ? v.duration : null
     });
     if (btn) {
-      btn.textContent = '\u2713  Sent to The Downloader';
+      btn.textContent = label('sent');
       setTimeout(function () {
-        if (btn) btn.textContent = '\u2B07  Download this video';
+        if (btn) btn.textContent = label('button');
       }, 1800);
     }
   }
@@ -713,6 +721,13 @@
       .then(function (cfg) {
         if (!cfg) return;
         overlayEnabled = cfg.overlay !== false;
+        if (cfg.lang) {
+          ja = cfg.lang === 'ja';
+          if (btn) {
+            btn.title = label('title');
+            btn.textContent = label('button');
+          }
+        }
         setCss(cfg.css);
       })
       .catch(function () {});

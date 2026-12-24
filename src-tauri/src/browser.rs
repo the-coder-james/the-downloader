@@ -187,9 +187,21 @@ pub enum Danger {
     Google(&'static str),
 }
 
-pub fn danger_page(blocked: &Url, why: Danger) -> Url {
+pub const DANGER_TITLE: &str = "Dangerous site blocked";
+pub const DANGER_TITLE_JA: &str = "危険なサイトをブロックしました";
+
+/// The warning page, in Japanese when `ja`.
+pub fn danger_page(blocked: &Url, why: Danger, ja: bool) -> Url {
     let host = html_escape(blocked.host_str().unwrap_or(""));
     let (reason, note) = match why {
+        Danger::Lists if ja => (
+            format!("<b>{host}</b> は既知のマルウェアまたはフィッシングサイトのリストに載っているため、The Downloader は開きませんでした。このサイトからは何も読み込まれていません。"),
+            "リスト: URLhaus、phishing filter、HaGeZi Threat Intelligence。誤りだと確信できる場合は、設定 → 保護 でマルウェアのブロックをオフにできます。".to_string(),
+        ),
+        Danger::Google(threat) if ja => (
+            format!("Google セーフ ブラウジングは <b>{host}</b> を{}として報告しています。The Downloader は表示を止めました。", crate::safebrowsing::describe_ja(threat)),
+            "Google による注意喚起です。Google のリストが誤っていることもあります。誤りだと確信できる場合は、設定 → 保護 でこのチェックをオフにできます。".to_string(),
+        ),
         Danger::Lists => (
             format!("<b>{host}</b> is on a list of known malware or phishing sites, so The Downloader did not open it. Nothing was loaded from it."),
             "Lists: URLhaus, phishing filter and HaGeZi Threat Intelligence. If you are sure this is a mistake, you can turn off malware blocking in Settings → Protection.".to_string(),
@@ -200,8 +212,9 @@ pub fn danger_page(blocked: &Url, why: Danger) -> Url {
         ),
     };
     let address: String = html_escape(&blocked.as_str().chars().take(300).collect::<String>());
+    let (lang, title, back) = if ja { ("ja", DANGER_TITLE_JA, "戻る") } else { ("en", DANGER_TITLE, "Go back") };
     let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dangerous site blocked</title>
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>{title}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>
 :root {{ color-scheme: light dark; }}
 body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; background: #fff5f5; color: #1f1f24; }}
@@ -213,11 +226,11 @@ h1 {{ font-size: 24px; margin: 0 0 12px; color: #b91c1c; }}
 code {{ display: block; padding: 8px 10px; border-radius: 6px; background: #fde8e8; word-break: break-all; font-size: 13px; margin: 12px 0; }}
 button {{ font: inherit; padding: 8px 16px; border-radius: 7px; border: 0; background: #b91c1c; color: #fff; font-weight: 600; cursor: pointer; }}
 </style></head><body><main>
-<h1>Dangerous site blocked</h1>
+<h1>{title}</h1>
 <p>{reason}</p>
 <code>{address}</code>
 <p class="muted">{note}</p>
-<p><button id="back" hidden>Go back</button></p>
+<p><button id="back" hidden>{back}</button></p>
 <script>if (history.length > 1) {{ const b = document.getElementById("back"); b.hidden = false; b.onclick = () => history.back(); }}</script>
 </main></body></html>"#
     );
@@ -240,12 +253,12 @@ fn show_danger(app: &AppHandle, label: &str, blocked: &Url, why: Danger) {
         let mut b = state.browser.lock().unwrap();
         if let Some(tab) = b.tab_mut(label) {
             tab.url = blocked.to_string();
-            tab.title = "Dangerous site blocked".into();
+            tab.title = if state.japanese() { DANGER_TITLE_JA } else { DANGER_TITLE }.into();
             tab.loading = false;
         }
     }
     changed(app);
-    let page = danger_page(blocked, why);
+    let page = danger_page(blocked, why, app.state::<AppState>().japanese());
     let app = app.clone();
     let label = label.to_string();
     // Not from inside the navigation callback: navigate a moment later.
@@ -315,7 +328,10 @@ fn static_threat(t: &str) -> &'static str {
 }
 
 fn script(app: &AppHandle) -> String {
-    DETECTOR_JS.replace("__TDL_TOKEN__", &app.state::<AppState>().script_token)
+    let state = app.state::<AppState>();
+    DETECTOR_JS
+        .replace("__TDL_TOKEN__", &state.script_token)
+        .replace("__TDL_LANG__", if state.japanese() { "ja" } else { "en" })
 }
 
 /// A browser webview with the proxy, profile, detector and policies.
@@ -770,7 +786,7 @@ mod tests {
     #[test]
     fn danger_page_is_self_contained_and_escaped() {
         let blocked = Url::parse("http://evil.test/login?next=<script>alert(1)</script>&a=\"b\"").unwrap();
-        let page = danger_page(&blocked, Danger::Lists);
+        let page = danger_page(&blocked, Danger::Lists, false);
         assert_eq!(page.scheme(), "data");
         let html = decode_data_url(&page);
         assert!(html.contains("<title>Dangerous site blocked</title>"));
@@ -779,8 +795,12 @@ mod tests {
         assert_eq!(html.matches("<script").count(), 1);
         assert!(!html.contains("alert(1)</script>"));
         assert!(!html.contains(" src=") && !html.contains(" href="));
-        let google = decode_data_url(&danger_page(&blocked, Danger::Google("SOCIAL_ENGINEERING")));
+        let google = decode_data_url(&danger_page(&blocked, Danger::Google("SOCIAL_ENGINEERING"), false));
         assert!(google.contains("Advisory provided by Google") && google.contains("phishing"));
+        let ja = decode_data_url(&danger_page(&blocked, Danger::Google("MALWARE"), true));
+        assert!(ja.contains(r#"<html lang="ja">"#) && ja.contains("<title>危険なサイトをブロックしました</title>"));
+        assert!(ja.contains("<b>evil.test</b>") && ja.contains("マルウェア") && ja.contains(">戻る<"));
+        assert_eq!(ja.matches("<script").count(), 1);
         // Markup characters in what is shown are escaped.
         assert_eq!(html_escape("<a href=\"x\">'&"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
     }

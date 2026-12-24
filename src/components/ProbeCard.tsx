@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Captions, Download, Film, Music, Radio, TriangleAlert } from "lucide-react";
 import { api, errorText, type FormatInfo, type ProbeResult, type Quality } from "../lib/api";
-import { PRESETS, bytes, duration, formatLabel, languageName, parseTime } from "../lib/format";
+import { PRESETS, bytes, duration, formatLabel, languageName, parseTime, presetLabel } from "../lib/format";
+import { lang, plural, t } from "../i18n";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
 import { PlaylistCard } from "./PlaylistCard";
@@ -39,20 +40,20 @@ function VideoCard({ result, onQueued }: Props) {
   const to = parseTime(trimTo);
   const trimError =
     Number.isNaN(from) || Number.isNaN(to)
-      ? "Use times like 1:30 or 1:02:03"
+      ? t("Use times like 1:30 or 1:02:03")
       : from != null && to != null && to <= from
-        ? "The end must come after the start"
+        ? t("The end must come after the start")
         : null;
   const startMs = startAt ? new Date(startAt).getTime() : null;
-  const startError = startMs != null && (Number.isNaN(startMs) || startMs <= Date.now()) ? "Choose a time in the future" : null;
+  const startError = startMs != null && (Number.isNaN(startMs) || startMs <= Date.now()) ? t("Choose a time in the future") : null;
 
-  const manualSubs = result.subtitles.filter((t) => !t.auto);
-  const autoSubs = result.subtitles.filter((t) => t.auto);
+  const manualSubs = result.subtitles.filter((track) => !track.auto);
+  const autoSubs = result.subtitles.filter((track) => track.auto);
   // Automatic captions picked from the list are shown as chips too.
-  const shownSubs = [...manualSubs, ...autoSubs.filter((t) => subs.includes(t.lang))];
+  const shownSubs = [...manualSubs, ...autoSubs.filter((track) => subs.includes(track.lang))];
   const toggleSub = (lang: string) =>
     setSubs((list) => (list.includes(lang) ? list.filter((l) => l !== lang) : [...list, lang]));
-  const subName = (t: { lang: string; name: string | null }) => t.name || languageName(t.lang);
+  const subName = (track: { lang: string; name: string | null }) => track.name || languageName(track.lang);
 
   // Only offer presets the video can actually reach.
   const maxHeight = useMemo(
@@ -85,8 +86,8 @@ function VideoCard({ result, onQueued }: Props) {
       });
       notify({
         kind: "info",
-        text: `Added to downloads: ${result.title}`,
-        action: { label: "View", run: () => setView("queue") },
+        text: t("Added to downloads: {title}", { title: result.title }),
+        action: { label: t("View"), run: () => setView("queue") },
       });
       onQueued?.();
     } catch (e) {
@@ -110,19 +111,19 @@ function VideoCard({ result, onQueued }: Props) {
         <div className="probe-meta">
           <h2 title={result.title}>{result.title}</h2>
           <p className="muted">
-            {[result.uploader, result.extractor === "Generic" ? "Direct stream" : result.extractor]
+            {[result.uploader, result.extractor === "Generic" ? t("Direct stream") : result.extractor]
               .filter(Boolean)
               .join(" · ")}
           </p>
           <div className="chips">
             {result.isLive && (
               <span className="chip warn">
-                <Radio size={12} aria-hidden /> Live: records until you press "Stop and save" in Downloads
+                <Radio size={12} aria-hidden /> {t('Live: records until you press "Stop and save" in Downloads')}
               </span>
             )}
             {result.drmRemoved && (
               <span className="chip warn">
-                <TriangleAlert size={12} /> Some versions are DRM-protected and were left out
+                <TriangleAlert size={12} /> {t("Some versions are DRM-protected and were left out")}
               </span>
             )}
           </div>
@@ -133,16 +134,16 @@ function VideoCard({ result, onQueued }: Props) {
         <div className="field">
           <label className="switch">
             <input type="checkbox" checked={fromStart} onChange={(e) => setFromStart(e.target.checked)} />
-            Record from the beginning of the stream, not from now
+            {t("Record from the beginning of the stream, not from now")}
           </label>
-          <p className="muted small">Uses yt-dlp's experimental "live from start" mode, which can take a while to catch up.</p>
+          <p className="muted small">{t('Uses yt-dlp\'s experimental "live from start" mode, which can take a while to catch up.')}</p>
         </div>
       )}
 
       <div className="field">
-        <span className="label" aria-hidden>Quality</span>
+        <span className="label" aria-hidden>{t("Quality")}</span>
         <Segmented
-          label="Quality"
+          label={t("Quality")}
           value={selected ? null : quality}
           onChange={(q) => {
             setQuality(q);
@@ -153,7 +154,7 @@ function VideoCard({ result, onQueued }: Props) {
             label: (
               <>
                 {p.value === "audio" ? <Music size={13} aria-hidden /> : null}
-                {p.label}
+                {presetLabel(p.value)}
               </>
             ),
           }))}
@@ -162,7 +163,7 @@ function VideoCard({ result, onQueued }: Props) {
 
       {result.audioLanguages.length > 1 && (
         <div className="field">
-          <label className="label" htmlFor="audio-lang">Audio language</label>
+          <label className="label" htmlFor="audio-lang">{t("Audio language")}</label>
           <select
             id="audio-lang"
             className="inline"
@@ -170,50 +171,50 @@ function VideoCard({ result, onQueued }: Props) {
             onChange={(e) => setAudioLang(e.target.value)}
             disabled={selected?.kind === "av" || selected?.kind === "audio"}
           >
-            <option value="">Site's default ({languageName(result.audioLanguages[0])})</option>
+            <option value="">{t("Site's default ({name})", { name: languageName(result.audioLanguages[0]) })}</option>
             {result.audioLanguages.map((l) => (
               <option key={l} value={l}>{languageName(l)}</option>
             ))}
           </select>
           {(selected?.kind === "av" || selected?.kind === "audio") && (
-            <p className="muted small">The chosen format already has its own audio.</p>
+            <p className="muted small">{t("The chosen format already has its own audio.")}</p>
           )}
         </div>
       )}
 
       {result.subtitles.length > 0 && (
         <div className="field">
-          <span className="label" id="subs-label">Subtitles</span>
+          <span className="label" id="subs-label">{t("Subtitles")}</span>
           <div className="chips sub-chips" role="group" aria-labelledby="subs-label">
-            {shownSubs.map((t) => (
+            {shownSubs.map((track) => (
               <button
-                key={t.lang}
+                key={track.lang}
                 type="button"
-                className={`chip toggle ${subs.includes(t.lang) ? "on" : ""}`}
-                aria-pressed={subs.includes(t.lang)}
-                title={t.auto ? "Automatic captions" : undefined}
-                onClick={() => toggleSub(t.lang)}
+                className={`chip toggle ${subs.includes(track.lang) ? "on" : ""}`}
+                aria-pressed={subs.includes(track.lang)}
+                title={track.auto ? t("Automatic captions") : undefined}
+                onClick={() => toggleSub(track.lang)}
               >
-                <Captions size={12} aria-hidden /> {subName(t)}
-                {t.auto ? <span className="muted"> (auto)</span> : null}
+                <Captions size={12} aria-hidden /> {subName(track)}
+                {track.auto ? <span className="muted">{t(" (auto)")}</span> : null}
               </button>
             ))}
             {autoSubs.length > 0 && (
               <select
-                aria-label="Add automatic captions"
+                aria-label={t("Add automatic captions")}
                 className="inline small"
                 value=""
                 onChange={(e) => {
                   if (e.target.value) toggleSub(e.target.value);
                 }}
               >
-                <option value="">{manualSubs.length ? "Automatic captions…" : "Add automatic captions…"}</option>
+                <option value="">{manualSubs.length ? t("Automatic captions…") : t("Add automatic captions…")}</option>
                 {autoSubs
-                  .filter((t) => !subs.includes(t.lang))
-                  .map((t) => ({ t, name: subName(t) }))
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map(({ t, name }) => (
-                    <option key={t.lang} value={t.lang}>{name}</option>
+                  .filter((track) => !subs.includes(track.lang))
+                  .map((track) => ({ track, name: subName(track) }))
+                  .sort((a, b) => a.name.localeCompare(b.name, lang()))
+                  .map(({ track, name }) => (
+                    <option key={track.lang} value={track.lang}>{name}</option>
                   ))}
               </select>
             )}
@@ -221,10 +222,10 @@ function VideoCard({ result, onQueued }: Props) {
           {subs.length > 0 && (
             <p className="muted small">
               {quality === "audio" && !selected
-                ? "Saved as .srt files next to the audio."
+                ? t("Saved as .srt files next to the audio.")
                 : settings?.embedSubtitles === false
-                  ? "Saved as .srt files next to the video (Settings → Downloads)."
-                  : "Added inside the video file. You can save them as .srt files instead in Settings → Downloads."}
+                  ? t("Saved as .srt files next to the video (Settings → Downloads).")
+                  : t("Added inside the video file. You can save them as .srt files instead in Settings → Downloads.")}
             </p>
           )}
         </div>
@@ -233,34 +234,34 @@ function VideoCard({ result, onQueued }: Props) {
       {!result.isLive && (
         <div className="field">
           <button className="link" onClick={() => setMoreOpen((v) => !v)} aria-expanded={moreOpen}>
-            {moreOpen ? "Fewer options" : "More options"}
+            {moreOpen ? t("Fewer options") : t("More options")}
           </button>
           {moreOpen && (
             <div className="more-options">
               <div className="opt-row" role="group" aria-labelledby="trim-label">
-                <span id="trim-label" className="opt-label">Keep only</span>
-                <label className="sr-only" htmlFor="trim-from">From</label>
-                <input id="trim-from" type="text" inputMode="numeric" placeholder="from 0:00" value={trimFrom} onChange={(e) => setTrimFrom(e.target.value)} />
+                <span id="trim-label" className="opt-label">{t("Keep only")}</span>
+                <label className="sr-only" htmlFor="trim-from">{t("From")}</label>
+                <input id="trim-from" type="text" inputMode="numeric" placeholder={t("from 0:00")} value={trimFrom} onChange={(e) => setTrimFrom(e.target.value)} />
                 <span className="muted" aria-hidden>–</span>
-                <label className="sr-only" htmlFor="trim-to">To</label>
-                <input id="trim-to" type="text" inputMode="numeric" placeholder={`to ${result.duration ? duration(result.duration) : "the end"}`} value={trimTo} onChange={(e) => setTrimTo(e.target.value)} />
+                <label className="sr-only" htmlFor="trim-to">{t("To")}</label>
+                <input id="trim-to" type="text" inputMode="numeric" placeholder={t("to {time}", { time: result.duration ? duration(result.duration) : t("the end") })} value={trimTo} onChange={(e) => setTrimTo(e.target.value)} />
               </div>
               {trimError && <p className="small bad">{trimError}</p>}
               <div className="opt-row">
-                <label className="opt-label" htmlFor="compat">Plays on</label>
+                <label className="opt-label" htmlFor="compat">{t("Plays on")}</label>
                 <select id="compat" className="inline" value={compat} onChange={(e) => setCompat(e.target.value as typeof compat)}>
-                  <option value="">Any player (best quality)</option>
-                  <option value="prefer-h264">Most devices (prefer H.264, no converting)</option>
-                  <option value="convert-h264">Old devices and TVs (convert to H.264 if needed, slower)</option>
+                  <option value="">{t("Any player (best quality)")}</option>
+                  <option value="prefer-h264">{t("Most devices (prefer H.264, no converting)")}</option>
+                  <option value="convert-h264">{t("Old devices and TVs (convert to H.264 if needed, slower)")}</option>
                 </select>
               </div>
               <div className="opt-row">
-                <label className="opt-label" htmlFor="start-at">Start at</label>
+                <label className="opt-label" htmlFor="start-at">{t("Start at")}</label>
                 <input id="start-at" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
-                {startAt && <button className="link small" onClick={() => setStartAt("")}>Now instead</button>}
+                {startAt && <button className="link small" onClick={() => setStartAt("")}>{t("Now instead")}</button>}
               </div>
               {startError && <p className="small bad">{startError}</p>}
-              <p className="muted small">Trimming cuts at the nearest keyframes, so the part kept can start a moment early.</p>
+              <p className="muted small">{t("Trimming cuts at the nearest keyframes, so the part kept can start a moment early.")}</p>
             </div>
           )}
         </div>
@@ -269,10 +270,10 @@ function VideoCard({ result, onQueued }: Props) {
       {result.formats.length > 1 && (
         <div className="field">
           <button className="link" onClick={() => setShowFormats((v) => !v)} aria-expanded={showFormats}>
-            {showFormats ? "Hide" : "Choose an exact format"} ({result.formats.length})
+            {t(showFormats ? "Hide ({n})" : "Choose an exact format ({n})", { n: result.formats.length })}
           </button>
           {showFormats && (
-            <ul className="format-list" aria-label="Formats">
+            <ul className="format-list" aria-label={t("Formats")}>
               {result.formats.map((f) => {
                 const l = formatLabel(f);
                 return (
@@ -297,12 +298,12 @@ function VideoCard({ result, onQueued }: Props) {
 
       <div className="actions">
         <span className="muted small">
-          Saves to {settings?.downloadDir || "your Downloads folder"}
-          {selected ? ` · format ${selected.id}` : ""}
-          {subs.length ? ` · ${subs.length} subtitle${subs.length > 1 ? "s" : ""}` : ""}
+          {t("Saves to {dir}", { dir: settings?.downloadDir || t("your Downloads folder") })}
+          {selected ? t(" · format {id}", { id: selected.id }) : ""}
+          {subs.length ? plural(subs.length, " · {n} subtitle", " · {n} subtitles") : ""}
         </span>
         <button className="primary" onClick={download} disabled={busy || !!trimError || !!startError}>
-          <Download size={16} /> {startMs ? "Schedule" : "Download"}
+          <Download size={16} /> {startMs ? t("Schedule") : t("Download")}
         </button>
       </div>
     </div>

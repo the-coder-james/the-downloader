@@ -1,0 +1,21 @@
+{
+  "extDescription": { "message": "表示中のページの動画を見つけて、The Downloader アプリに送ります。" },
+  "menuDownload": { "message": "The Downloader でダウンロード" },
+  "checking": { "message": "アプリを確認中…" },
+  "foundTitle": { "message": "このページで見つかったもの" },
+  "empty": { "message": "まだありません。動画を少し再生してください。多くのプレーヤーは再生したときに動画を取得します。ページを送ることもできます。" },
+  "send": { "message": "The Downloader に送る" },
+  "kindHls": { "message": "HLS ストリーム" },
+  "kindDash": { "message": "DASH ストリーム" },
+  "kindMss": { "message": "Smooth ストリーム" },
+  "kindVideo": { "message": "動画ファイル" },
+  "kindAudio": { "message": "音声" },
+  "notConnected": { "message": "アプリがこのブラウザに接続されていません。The Downloader で 設定 → ブラウザ拡張機能 →「すべてのブラウザに接続」を開いてください。" },
+  "connected": { "message": "The Downloader に接続済み" },
+  "connectedVersion": { "message": "The Downloader $1 に接続済み" },
+  "notOpen": { "message": "The Downloader が開いていません。送ると起動します。" },
+  "sending": { "message": "送信中…" },
+  "sent": { "message": "送りました。The Downloader で画質を選んでください。" },
+  "couldNotSend": { "message": "送れませんでした: $1" },
+  "noAnswer": { "message": "応答がありません" }
+}

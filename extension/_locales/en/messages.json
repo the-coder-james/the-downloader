@@ -1,0 +1,21 @@
+{
+  "extDescription": { "message": "Finds videos on the page you're on and sends them to The Downloader app." },
+  "menuDownload": { "message": "Download with The Downloader" },
+  "checking": { "message": "Checking the app…" },
+  "foundTitle": { "message": "Found on this page" },
+  "empty": { "message": "Nothing yet. Play the video for a moment: many players only fetch it then. You can still send the page." },
+  "send": { "message": "Send to The Downloader" },
+  "kindHls": { "message": "HLS stream" },
+  "kindDash": { "message": "DASH stream" },
+  "kindMss": { "message": "Smooth stream" },
+  "kindVideo": { "message": "Video file" },
+  "kindAudio": { "message": "Audio" },
+  "notConnected": { "message": "The app isn't connected to this browser. In The Downloader, open Settings → Browser extension → Connect all browsers." },
+  "connected": { "message": "Connected to The Downloader" },
+  "connectedVersion": { "message": "Connected to The Downloader $1", "description": "$1 is the app's version, like 0.1.0" },
+  "notOpen": { "message": "The Downloader isn't open. Sending will start it." },
+  "sending": { "message": "Sending…" },
+  "sent": { "message": "Sent. Choose the quality in The Downloader." },
+  "couldNotSend": { "message": "Couldn't send: $1", "description": "$1 is the error" },
+  "noAnswer": { "message": "no answer" }
+}

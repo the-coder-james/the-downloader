@@ -110,7 +110,7 @@ async function sendTab(tab, targetUrl) {
 api.runtime.onInstalled.addListener(() => {
   api.contextMenus.create({
     id: "tdl-send",
-    title: "Download with The Downloader",
+    title: api.i18n.getMessage("menuDownload") || "Download with The Downloader",
     contexts: ["video", "audio", "link", "page"],
   });
 });

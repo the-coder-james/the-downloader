@@ -32,6 +32,8 @@ const settings: Settings = {
   rateLimit: "",
   downloadProxy: "",
   fileNames: "title-id",
+  // ?lang=ja shows the preview in Japanese.
+  language: (new URLSearchParams(location.search).get("lang") as Settings["language"] | null) ?? "system",
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -154,6 +156,8 @@ export function installMock() {
       }
       case "check_tool_updates": return [];
       case "diagnostics": return { text: "The Downloader 0.1.0 (preview)" };
+      case "crash_reports": return new URLSearchParams(location.search).has("crashes") ? { count: 2, latest: Date.now() - 3 * 3600_000 } : { count: 0, latest: null };
+      case "report_ui_crash": case "open_crash_folder": case "set_ui_language": return null;
       case "list_jobs": return jobs;
       case "list_detected": return detected;
       case "blocker_status": return blocker;

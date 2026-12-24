@@ -1,5 +1,6 @@
 // Typed wrappers around the Rust commands (src-tauri/src/commands.rs).
 import { invoke } from "@tauri-apps/api/core";
+import { tr } from "../i18n/backend";
 
 export type Quality = "best" | "2160" | "1440" | "1080" | "720" | "480" | "360" | "audio";
 export type CookieSource =
@@ -42,6 +43,8 @@ export interface Settings {
   /** Proxy for downloads; empty for none. */
   downloadProxy: string;
   fileNames: "title-id" | "title" | "uploader-title" | "date-title";
+  /** Interface language; "system" follows the OS. */
+  language: "system" | "en" | "ja";
 }
 
 export interface BrowserTarget {
@@ -358,6 +361,10 @@ export const api = {
   removeTool: (name: ToolName) => invoke<void>("remove_tool", { name }),
   diagnostics: () => invoke<{ text: string }>("diagnostics"),
   openLogs: () => invoke<void>("open_logs"),
+  setUiLanguage: (language: "en" | "ja") => invoke<void>("set_ui_language", { language }),
+  crashReports: () => invoke<{ count: number; latest: number | null }>("crash_reports"),
+  reportUiCrash: (message: string, stack: string) => invoke<void>("report_ui_crash", { message, stack }),
+  openCrashFolder: () => invoke<void>("open_crash_folder"),
   browserState: () => invoke<BrowserSnapshot>("browser_state"),
   browserOpen: (url?: string) => invoke<string>("browser_open", { url: url ?? null }),
   browserNavigate: (url: string) => invoke<string>("browser_navigate", { url }),
@@ -383,8 +390,9 @@ export const api = {
   updateFilterLists: () => invoke<string[]>("update_filter_lists"),
 };
 
+/** An error for people to read, in the interface language when it is a known message. */
 export function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return tr(e);
+  if (e instanceof Error) return tr(e.message);
   return JSON.stringify(e);
 }

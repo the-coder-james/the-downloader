@@ -3,7 +3,8 @@
   "name": "The Downloader",
   "short_name": "Downloader",
   "version": "0.1.0",
-  "description": "Finds videos on the page you're on and sends them to The Downloader app.",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv1q2JiIIZplv0WX8ORB8ifxIJwuxs0C4PfkbFjlVQXpYXlzY2j2c/d6jTKp1tbcc03SRKmKTyZ4K7FJxkq0Zd6lSRtbnC7U3y6iTF2mJvj1EnDh0xaT+1nk6Hy8t7Fia1XC55/ber3tmBTdnDCzaFO3ki/sJB3yE5FpT8aZEjdhxWDJVU8YhvmYS3NS/E2ryk+soEiB1reGWtoJjr7VyohxhlqjNgOTTfQZUNgTJkfKXRO8jTXVEfMsbpcz67a3CP7Sgwg2yiLmY0Asc9RHZCquuRKoB1OA7ivP7NK9FGI6OYvr4RlivuDGwoe2M58BpxziT4ubWIcJ9kA9edZy1mwIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [

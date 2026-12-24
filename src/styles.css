@@ -443,3 +443,34 @@ button.small-btn { padding: 5px 10px; font-size: 12.5px; }
 .opt-row input[type="text"] { width: 110px; }
 .opt-row input[type="datetime-local"] { font: inherit; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; }
 input.short { width: 140px; }
+
+/* The error screen (components/ErrorBoundary.tsx). */
+.fatal {
+  max-width: 34rem;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+  display: grid;
+  gap: 12px;
+}
+.fatal h1 {
+  font-size: 1.4rem;
+  margin: 0;
+}
+.fatal p {
+  margin: 0;
+}
+.fatal [role="alert"] {
+  display: grid;
+  gap: 12px;
+}
+
+/* Japanese: system Japanese fonts after the Latin ones (Windows' Segoe UI has
+   no Japanese glyphs), and line breaks between phrases where supported. */
+:root:lang(ja) {
+  --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI Variable", "Segoe UI",
+    "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif;
+}
+:root:lang(ja) body {
+  line-break: strict;
+  word-break: auto-phrase;
+}

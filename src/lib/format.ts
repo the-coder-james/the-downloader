@@ -1,13 +1,13 @@
 import type { FormatInfo, MediaKind, Quality } from "./api";
+import { locale, t, type Key } from "../i18n";
 
 /** Quality choices offered for a download. */
-export const PRESETS: { value: Quality; label: string }[] = [
-  { value: "best", label: "Best" },
-  { value: "1080", label: "1080p" },
-  { value: "720", label: "720p" },
-  { value: "480", label: "480p" },
-  { value: "audio", label: "Audio only" },
-];
+export const PRESETS: { value: Quality }[] = [{ value: "best" }, { value: "1080" }, { value: "720" }, { value: "480" }, { value: "audio" }];
+
+/** "Best", "1080p", "Audio only". */
+export function presetLabel(q: Quality): string {
+  return q === "best" ? t("Best") : q === "audio" ? t("Audio only") : `${q}p`;
+}
 
 export function bytes(n: number | null | undefined): string {
   if (n == null || !isFinite(n) || n < 0) return "";
@@ -55,13 +55,18 @@ export function fileName(url: string): string {
   }
 }
 
-export const KIND_LABEL: Record<MediaKind, string> = {
+const KIND_LABEL: Record<MediaKind, Key> = {
   hls: "HLS stream",
   dash: "DASH stream",
   mss: "Smooth stream",
   video: "Video file",
   audio: "Audio file",
 };
+
+/** "HLS stream", "Video file"… */
+export function kindLabel(kind: MediaKind): string {
+  return t(KIND_LABEL[kind]);
+}
 
 function shortCodec(c: string | null): string {
   if (!c) return "";
@@ -78,7 +83,7 @@ export function formatLabel(f: FormatInfo): { main: string; detail: string } {
   if (f.kind === "audio") {
     const kbps = f.abr ?? f.tbr;
     return {
-      main: `Audio${f.language ? ` · ${languageName(f.language)}` : ""}${kbps ? ` · ${Math.round(kbps)} kbps` : ""}`,
+      main: `${t("Audio")}${f.language ? ` · ${languageName(f.language)}` : ""}${kbps ? ` · ${Math.round(kbps)} kbps` : ""}`,
       detail: [f.ext, shortCodec(f.acodec), f.note].filter(Boolean).join(" · "),
     };
   }
@@ -89,7 +94,7 @@ export function formatLabel(f: FormatInfo): { main: string; detail: string } {
     detail: [
       f.ext,
       shortCodec(f.vcodec),
-      f.kind === "video" ? "+ best audio" : shortCodec(f.acodec),
+      f.kind === "video" ? t("+ best audio") : shortCodec(f.acodec),
       f.protocol?.startsWith("m3u8") ? "HLS" : f.protocol?.includes("dash") ? "DASH" : "",
     ]
       .filter(Boolean)
@@ -98,15 +103,15 @@ export function formatLabel(f: FormatInfo): { main: string; detail: string } {
 }
 
 export function timeAgo(ms: number | null | undefined): string {
-  if (!ms) return "never";
+  if (!ms) return t("never");
   const s = Math.round((Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  if (s < 60) return t("just now");
+  if (s < 3600) return t("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("{n} h ago", { n: Math.floor(s / 3600) });
+  return t("{n} d ago", { n: Math.floor(s / 86400) });
 }
 
-let names: Intl.DisplayNames | null = null;
+let names: { locale: string; names: Intl.DisplayNames } | null = null;
 
 /** "de" → "German", "pt-BR" → "Brazilian Portuguese", "en-orig" → "English (original)". Unknown codes stay as they are. */
 export function languageName(code: string): string {
@@ -114,12 +119,12 @@ export function languageName(code: string): string {
   const base = original ? code.slice(0, -5) : code;
   let name = base;
   try {
-    names ??= new Intl.DisplayNames(undefined, { type: "language" });
-    name = names.of(base) ?? base;
+    if (names?.locale !== locale()) names = { locale: locale(), names: new Intl.DisplayNames(locale(), { type: "language" }) };
+    name = names.names.of(base) ?? base;
   } catch {
     /* not a language tag the browser knows */
   }
-  return original ? `${name} (original)` : name;
+  return original ? t("{name} (original)", { name }) : name;
 }
 
 /** "1:30" → 90, "1:02:03" → 3723, "45" → 45, "" → null; NaN for nonsense. */

@@ -3,6 +3,7 @@ import { Clock, Search, Star, Trash2, X } from "lucide-react";
 import { api, errorText, type PlacesList } from "../lib/api";
 import { host, timeAgo } from "../lib/format";
 import { useApp } from "../store";
+import { t } from "../i18n";
 
 interface Props {
   kind: "bookmarks" | "history";
@@ -47,34 +48,33 @@ export function PlacesPanel({ kind, onOpen }: Props) {
   const rows = isHistory
     ? (list?.history ?? []).map((v) => ({ url: v.url, title: v.title, when: v.lastVisit }))
     : (list?.bookmarks ?? []).map((b) => ({ url: b.url, title: b.title, when: b.addedAt }));
-  const name = isHistory ? "history" : "bookmarks";
 
   return (
     <>
       <div className="side-head">
-        <h2>{isHistory ? "History" : "Bookmarks"}</h2>
+        <h2>{isHistory ? t("History") : t("Bookmarks")}</h2>
         {isHistory && rows.length > 0 && !query && !confirmClear && (
-          <button className="icon" aria-label="Clear history" title="Clear history" onClick={() => setConfirmClear(true)}>
+          <button className="icon" aria-label={t("Clear history")} title={t("Clear history")} onClick={() => setConfirmClear(true)}>
             <Trash2 size={15} aria-hidden />
           </button>
         )}
       </div>
 
       {confirmClear && (
-        <div className="notice warn small confirm" role="group" aria-label="Clear history">
-          <span>Remove every page from the history?</span>
+        <div className="notice warn small confirm" role="group" aria-label={t("Clear history")}>
+          <span>{t("Remove every page from the history?")}</span>
           <div className="row">
             <button
               className="danger"
               autoFocus
               onClick={() => {
                 setConfirmClear(false);
-                void run(() => api.historyClear()).then(() => notify({ kind: "success", text: "History cleared" }));
+                void run(() => api.historyClear()).then(() => notify({ kind: "success", text: t("History cleared") }));
               }}
             >
-              Clear
+              {t("Clear")}
             </button>
-            <button onClick={() => setConfirmClear(false)}>Cancel</button>
+            <button onClick={() => setConfirmClear(false)}>{t("Cancel")}</button>
           </div>
         </div>
       )}
@@ -83,15 +83,15 @@ export function PlacesPanel({ kind, onOpen }: Props) {
         <Search size={14} aria-hidden />
         <input
           type="search"
-          aria-label={`Search ${name}`}
-          placeholder={`Search ${name}`}
+          aria-label={isHistory ? t("Search history") : t("Search bookmarks")}
+          placeholder={isHistory ? t("Search history") : t("Search bookmarks")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
 
       {isHistory && !rememberHistory && (
-        <p className="muted small">History is off. Turn it on in Settings → Browser.</p>
+        <p className="muted small">{t("History is off. Turn it on in Settings → Browser.")}</p>
       )}
 
       {list && rows.length === 0 ? (
@@ -99,10 +99,12 @@ export function PlacesPanel({ kind, onOpen }: Props) {
           {isHistory ? <Clock size={22} aria-hidden /> : <Star size={22} aria-hidden />}
           <p>
             {query
-              ? `Nothing in ${name} matches.`
+              ? isHistory
+                ? t("Nothing in history matches.")
+                : t("Nothing in bookmarks matches.")
               : isHistory
-                ? "Pages you visit will be listed here."
-                : "No bookmarks yet. Use the star in the address bar (Ctrl/Cmd+D) to add the page you're on."}
+                ? t("Pages you visit will be listed here.")
+                : t("No bookmarks yet. Use the star in the address bar (Ctrl/Cmd+D) to add the page you're on.")}
           </p>
         </div>
       ) : (
@@ -119,8 +121,8 @@ export function PlacesPanel({ kind, onOpen }: Props) {
                 </button>
                 <button
                   className="icon"
-                  aria-label={isHistory ? `Remove ${label} from history` : `Remove bookmark ${label}`}
-                  title={isHistory ? "Remove from history" : "Remove bookmark"}
+                  aria-label={isHistory ? t("Remove {label} from history", { label }) : t("Remove bookmark {label}", { label })}
+                  title={isHistory ? t("Remove from history") : t("Remove bookmark")}
                   onClick={() => run(() => (isHistory ? api.historyRemove(r.url) : api.bookmarkRemove(r.url)))}
                 >
                   <X size={14} aria-hidden />

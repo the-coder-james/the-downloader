@@ -235,6 +235,16 @@ pub fn describe(threat: &str) -> &'static str {
     }
 }
 
+/// `describe` in Japanese.
+pub fn describe_ja(threat: &str) -> &'static str {
+    match threat {
+        "SOCIAL_ENGINEERING" => "詐欺サイト（フィッシング）",
+        "MALWARE" => "マルウェアを広めるサイト",
+        "UNWANTED_SOFTWARE" => "不要なソフトウェアを押し付けるサイト",
+        _ => "有害なサイト",
+    }
+}
+
 // ---------------------------------------------------------------- key storage
 
 fn entry() -> Result<keyring::Entry, String> {

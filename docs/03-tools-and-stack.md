@@ -17,6 +17,7 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | UI framework | React | 19.3 | Mature, widely known; enough for four screens and a dialog |
 | UI state | zustand | 5.1 | Tiny store that also works outside React (event listeners) |
 | Icons | lucide-react | 1.96 | Consistent, tree-shaken SVG icons |
+| Interface languages | Own `t()` / `tx()` / `tr()` in `src/i18n` (no library), `Intl` for dates, numbers and language names | | English and Japanese. The compiler checks every key has a Japanese text (ADR-0017) |
 | Build | Vite | 8.4 (Rolldown/Oxc) | Fast dev server; Tauri's documented setup |
 | Types | TypeScript | 7.1 (native compiler) | Strict mode, catches API drift between Rust and TS |
 | Tauri plugins | dialog 2.9, opener 2.7, log 2.10, clipboard-manager 2.5 | | Folder picker; "Show in folder" and "Open" (called from Rust); logs; reading a copied link for the opt-in clipboard watcher (from Rust only, no UI permission) |

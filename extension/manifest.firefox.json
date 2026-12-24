@@ -3,7 +3,8 @@
   "name": "The Downloader",
   "short_name": "Downloader",
   "version": "0.1.0",
-  "description": "Finds videos on the page you're on and sends them to The Downloader app.",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
   "permissions": [
     "webRequest",
     "nativeMessaging",

@@ -1,7 +1,8 @@
 import type { ToolProgress } from "../lib/api";
 import { bytes } from "../lib/format";
+import { t, type Key } from "../i18n";
 
-const STAGE: Record<ToolProgress["stage"], string> = {
+const STAGE: Record<ToolProgress["stage"], Key> = {
   downloading: "Downloading",
   verifying: "Checking the download",
   extracting: "Unpacking",
@@ -12,7 +13,7 @@ const STAGE: Record<ToolProgress["stage"], string> = {
 /** One line of install progress for a tool. */
 export function ToolProgressBar({ p }: { p: ToolProgress }) {
   const pct = p.stage === "downloading" && p.total ? (p.downloaded / p.total) * 100 : null;
-  const part = p.parts > 1 ? ` (${p.part} of ${p.parts})` : "";
+  const part = p.parts > 1 ? t(" ({part} of {parts})", { part: p.part, parts: p.parts }) : "";
   return (
     <div className="tool-progress">
       <div
@@ -21,15 +22,17 @@ export function ToolProgressBar({ p }: { p: ToolProgress }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct == null ? undefined : Math.round(pct)}
-        aria-label={`Installing ${p.tool}`}
+        aria-label={t("Installing {tool}", { tool: p.tool })}
       >
         <span style={{ width: `${pct ?? 100}%` }} />
       </div>
       <span className="muted small">
-        {STAGE[p.stage]}
+        {t(STAGE[p.stage])}
         {part}
         {p.stage === "downloading" && p.downloaded
-          ? ` · ${bytes(p.downloaded)}${p.total ? ` of ${bytes(p.total)}` : ""}`
+          ? p.total
+            ? t(" · {done} of {total}", { done: bytes(p.downloaded), total: bytes(p.total) })
+            : ` · ${bytes(p.downloaded)}`
           : ""}
       </span>
     </div>

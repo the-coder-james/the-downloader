@@ -1,10 +1,20 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 import { installErrorLogging } from "./lib/log";
 
 installErrorLogging();
+
+// Preview of the error screen: ?crash=1 in the plain-browser preview, or
+// TDL_DEV_SCENARIO=crash in a debug build of the app (saves a real report).
+// Checked before the mock below, which defines __TAURI_INTERNALS__.
+const crashPreview =
+  import.meta.env.DEV &&
+  ("__TAURI_INTERNALS__" in window
+    ? new URLSearchParams(location.search).get("scenario") === "crash"
+    : new URLSearchParams(location.search).has("crash"));
 
 // In a plain browser (npm run dev without Tauri), use sample data.
 if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
@@ -63,17 +73,27 @@ if (import.meta.env.DEV && "__TAURI_INTERNALS__" in window) {
       const { runScheduleScenario } = await import("./dev/scenario");
       const dir = q.get("dir")!;
       setTimeout(() => void runScheduleScenario(open, dir), 1500);
+    } else if (open && q.get("scenario") === "lang" && q.get("arg")) {
+      const { runLangScenario } = await import("./dev/scenario");
+      const bad = q.get("arg")!;
+      setTimeout(() => void runLangScenario(open, bad), 1500);
     } else if (open && q.get("scenario") === "places") {
       const { runPlacesScenario } = await import("./dev/scenario");
       setTimeout(() => void runPlacesScenario(open), 1500);
-    } else if (open) {
+    } else if (open && q.get("scenario") !== "crash") {
       setTimeout(() => void useApp.getState().openBrowser(open), 1500);
     }
   }
 }
 
+function Crash(): never {
+  throw new Error("Preview of the error screen");
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      {crashPreview ? <Crash /> : <App />}
+    </ErrorBoundary>
   </StrictMode>,
 );

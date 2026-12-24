@@ -128,9 +128,9 @@ Status as of 2026-12-24, on branch `phase-6`:
 |---|---|
 | Download options in Settings: speed limit (`--limit-rate`), proxy for downloads (`--proxy`), file-name patterns (fixed presets, no folders) | ✅ Built. Checked with the real yt-dlp on a public stream (all four name patterns) |
 | Per download ("More options"): keep only a part (`--download-sections`), "plays on" most devices (prefer H.264/AAC) or old devices (convert to H.264/AAC), start at a set time | ✅ Built. Real-app check: a scheduled, trimmed download ran on time (2 s kept of 1–3 s); a second one survived an app restart and started on time |
-| Auto-update (signed) | ⏳ Needs decisions: the GitHub repository updates come from, and where the signing key is kept |
-| Localisation and right-to-left | ⏳ To do |
-| Opt-in crash reports | ⏳ Needs a decision: where reports go |
+| Auto-update (signed) | ⏸ Deferred (decision 2026-12-24). Still needs: the GitHub repository updates come from, and where the signing key is kept |
+| Localisation | ✅ English and Japanese (decision 2026-12-24, ADR-0017): the whole interface, error advice and other Rust messages shown in the UI, the warning page, the button on web pages and the browser extension. Setting: "Same as the system", English or Japanese. Checked by the compiler (every key has a Japanese text), `npm run test:i18n`, the accessibility audit on 8 Japanese screens, and a real-app run (interface, warning page and tab title in Japanese). The Japanese text needs a native speaker's review. Right-to-left waits for a right-to-left language |
+| Crash reports | ✅ Built as local reports only (decision 2026-12-24: never sent). A Rust panic (with backtrace) or a UI error that breaks the window writes `crash-<time>-<kind>.txt` to the log folder's `crashes` subfolder, with web addresses and file paths removed (the app's own code locations kept); the newest 20 are kept. The UI shows "Something went wrong" with "Reload window"; Settings → Help shows the count and "Open crash folder"; diagnostics list the count. Real-app check: a forced UI error saved a readable report |
 
 Original plan:
 
@@ -138,7 +138,7 @@ Original plan:
 - Localisation (i18n) and right-to-left layout.
 - Post-processing presets: trim, convert, extract audio, H.264 for old devices, file name templates.
 - Scheduled downloads, bandwidth limit (`--limit-rate`), proxy setting for downloads.
-- Optional, opt-in crash reports (no URLs).
+- Optional, opt-in crash reports (no URLs). Built as local-only reports instead.
 
 ## Risks
 

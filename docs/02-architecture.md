@@ -164,7 +164,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `blobsave.rs` | Whole-file blob transfers (ADR-0009): token per transfer, tab check, order and size limits, container sniffing, temporary file and final name, idle sweep |
 | `places.rs` | Bookmarks and browsing history (`places.json`): visits, titles, filtered lists, address bar suggestions. Written by a background task a few seconds after a change, and on quit |
 | `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |
-| `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text |
+| `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text (always English; the UI translates it, ADR-0017) |
+| `crashlog.rs` | Local crash reports: panic hook with backtrace, reports from the UI's error screen, redaction, keeps the newest 20 |
 
 ## Commands and events
 
@@ -179,6 +180,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `open_file`, `reveal_file` | main | Open a finished download, or show it in its folder. They take a job id, never a path |
 | `install_tool`, `check_tool_updates`, `remove_tool` | main | Managed tools |
 | `diagnostics`, `open_logs` | main | Support: redacted report, log folder |
+| `set_ui_language` | main | The UI's resolved language ("en"/"ja"), for the pages Rust draws (ADR-0017) |
+| `crash_reports`, `report_ui_crash`, `open_crash_folder` | main | Local crash reports: count, save one from the UI's error screen (message ≤ 2,000 and stack ≤ 20,000 characters), open the folder |
 | `browser_state`, `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the active tab (or the browser window) |
 | `browser_new_tab`, `browser_select_tab`, `browser_close_tab` | main | Tabs (embedded mode) |
 | `browser_set_layout` | main | Where the page slot is and whether the tab may show (UI → Rust, CSS px corrected for UI zoom) |
@@ -240,6 +243,7 @@ Probes add `--flat-playlist --playlist-end 500`: a playlist or channel is listed
 | Download history | `…/dev.thedownloader.desktop/history.json` (last 500) |
 | Bookmarks and browsing history | `…/dev.thedownloader.desktop/places.json` (up to 1,000 bookmarks and the last 2,000 pages) |
 | Logs | `~/Library/Logs/dev.thedownloader.desktop/The Downloader.log` (2 MB, 3 kept) |
+| Crash reports | `crashes/` in the log folder (Windows: `%LOCALAPPDATA%\dev.thedownloader.desktop\logs\crashes`; Linux: `~/.local/share/dev.thedownloader.desktop/logs/crashes`). Newest 20 kept; never sent |
 | Downloads | The folder chosen in Settings (defaults to the OS Downloads folder) |
 
 

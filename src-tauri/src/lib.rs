@@ -5,6 +5,7 @@ mod browser;
 mod clipboard;
 mod commands;
 mod companion;
+mod crashlog;
 mod cookies;
 mod detect;
 mod doh;
@@ -37,6 +38,8 @@ use crate::managed::Tool;
 use crate::state::{now_ms, AppState, Job, Slots};
 
 pub fn run() {
+    // Crashes are saved as local reports (never sent).
+    crashlog::install();
     // Started by a browser as the extension's connector: no window, one
     // message, then exit (companion.rs).
     let args: Vec<String> = std::env::args().collect();
@@ -70,6 +73,7 @@ pub fn run() {
                 tools::init(dir);
             }
             let settings = settings::load(&handle);
+            let settings_language = settings.language.clone();
             let filters_dir = app.path().app_data_dir()?.join("filters");
             let blocker = Arc::new(Blocker::new(
                 filters_dir,
@@ -100,6 +104,7 @@ pub fn run() {
                 recorders: Default::default(),
                 doh: resolver,
                 safe_browsing: Default::default(),
+                ui_language: RwLock::new(if settings_language == "ja" { "ja".into() } else { "en".into() }),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
 
@@ -268,6 +273,10 @@ pub fn run() {
             commands::blob_chunk,
             commands::blob_done,
             commands::mse_record_start,
+            commands::set_ui_language,
+            commands::crash_reports,
+            commands::report_ui_crash,
+            commands::open_crash_folder,
             commands::companion_status,
             commands::companion_connect,
             commands::companion_disconnect,

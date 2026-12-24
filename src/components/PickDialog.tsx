@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Circle, FileDown, Globe, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { api, errorText, type ProbeResult } from "../lib/api";
-import { KIND_LABEL, fileName, host } from "../lib/format";
+import { fileName, host, kindLabel } from "../lib/format";
+import { lang, plural, t } from "../i18n";
+import { tx, useLang } from "../i18n/react";
 import { useApp } from "../store";
 import { ProbeCard } from "./ProbeCard";
 import { OtherEngine, isStreamUrl } from "./OtherEngine";
@@ -39,6 +41,7 @@ export function PickDialog() {
   const userChose = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const language = useLang();
 
   // Remember where focus was, and give it back when the dialog closes.
   useEffect(() => {
@@ -85,7 +88,7 @@ export function PickDialog() {
         key: c.id,
         url: c.url,
         referer: c.frameUrl || picked.pageUrl || null,
-        title: KIND_LABEL[c.kind],
+        title: kindLabel(c.kind),
         detail: `${fileName(c.url)} · ${host(c.url)}`,
         isPage: false,
       });
@@ -95,7 +98,7 @@ export function PickDialog() {
         key: "direct",
         url: picked.directUrl,
         referer: picked.frameUrl || picked.pageUrl || null,
-        title: "The video's own file",
+        title: t("The video's own file"),
         detail: `${fileName(picked.directUrl)} · ${host(picked.directUrl)}`,
         isPage: false,
       });
@@ -105,7 +108,7 @@ export function PickDialog() {
         key: "page",
         url: picked.pageUrl,
         referer: null,
-        title: "The page (site support in yt-dlp)",
+        title: t("The page (site support in yt-dlp)"),
         detail: host(picked.pageUrl),
         isPage: true,
       });
@@ -115,13 +118,15 @@ export function PickDialog() {
         key: "frame",
         url: picked.frameUrl,
         referer: picked.pageUrl || null,
-        title: "The embedded player",
+        title: t("The embedded player"),
         detail: host(picked.frameUrl),
         isPage: true,
       });
     }
     return list;
-  }, [picked]);
+    // The titles are text in the interface language.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, language]);
 
   // Probe the page and the two most likely streams as soon as the dialog opens.
   useEffect(() => {
@@ -190,14 +195,14 @@ export function PickDialog() {
       >
         <header className="dialog-head">
           <div>
-            <h2 id="pick-title">Download this video</h2>
+            <h2 id="pick-title">{t("Download this video")}</h2>
             <p className="muted small" id="pick-desc">
               {picked.pageTitle || host(picked.pageUrl)}
-              {picked.isBlob ? " · streamed through a blob: player" : ""}
-              {picked.height ? ` · playing at ${picked.height}p` : ""}
+              {picked.isBlob ? t(" · streamed through a blob: player") : ""}
+              {picked.height ? t(" · playing at {h}p", { h: String(picked.height) }) : ""}
             </p>
           </div>
-          <button className="icon" onClick={close} aria-label="Close">
+          <button className="icon" onClick={close} aria-label={t("Close")}>
             <X size={18} />
           </button>
         </header>
@@ -205,7 +210,7 @@ export function PickDialog() {
         {drm && (
           <div className="notice warn">
             <TriangleAlert size={16} />
-            This page uses DRM. If the video itself is protected, it cannot be downloaded.
+            {t("This page uses DRM. If the video itself is protected, it cannot be downloaded.")}
           </div>
         )}
 
@@ -213,10 +218,11 @@ export function PickDialog() {
           <div className="blob-save">
             <FileDown size={20} aria-hidden />
             <div>
-              <p><b>The page holds this video as a single file.</b></p>
+              <p><b>{t("The page holds this video as a single file.")}</b></p>
               <p className="muted small">
-                There is no stream address to give yt-dlp, but the page can hand the file over as it is. The app checks
-                that it is a video or audio file before saving it.
+                {t(
+                  "There is no stream address to give yt-dlp, but the page can hand the file over as it is. The app checks that it is a video or audio file before saving it.",
+                )}
               </p>
             </div>
             <button
@@ -227,7 +233,7 @@ export function PickDialog() {
                 try {
                   const job = await api.blobSave(picked.tab!, picked.blobUrl!, picked.pageTitle, picked.pageUrl);
                   useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
-                  notify({ kind: "info", text: `Saving from the page: ${job.title}`, action: { label: "View", run: () => setView("queue") } });
+                  notify({ kind: "info", text: t("Saving from the page: {title}", { title: job.title }), action: { label: t("View"), run: () => setView("queue") } });
                   close();
                 } catch (e) {
                   notify({ kind: "error", text: errorText(e) });
@@ -236,15 +242,15 @@ export function PickDialog() {
                 }
               }}
             >
-              {savingBlob ? <LoaderCircle size={16} className="spin" aria-hidden /> : <FileDown size={16} aria-hidden />} Save it from the page
+              {savingBlob ? <LoaderCircle size={16} className="spin" aria-hidden /> : <FileDown size={16} aria-hidden />} {t("Save it from the page")}
             </button>
           </div>
         )}
 
         <div className="pick-body">
-          <aside className="pick-sources" aria-label="Sources">
-            <p className="label">Where the video comes from</p>
-            {sources.length === 0 && <p className="muted small">Nothing found yet. Play the video for a few seconds, then try again.</p>}
+          <aside className="pick-sources" aria-label={t("Sources")}>
+            <p className="label">{t("Where the video comes from")}</p>
+            {sources.length === 0 && <p className="muted small">{t("Nothing found yet. Play the video for a few seconds, then try again.")}</p>}
             <ul>
               {sources.map((s) => {
                 const p = probes[s.key];
@@ -265,8 +271,8 @@ export function PickDialog() {
                       <span className="source-detail" title={s.url}>{s.detail}</span>
                       <span className="source-state">
                         {p?.loading && <LoaderCircle size={13} className="spin" />}
-                        {p?.result && <span className="ok">{p.result.formats.length} formats</span>}
-                        {p?.error && <span className="bad">Not usable</span>}
+                        {p?.result && <span className="ok">{plural(p.result.formats.length, "{n} format", "{n} formats")}</span>}
+                        {p?.error && <span className="bad">{t("Not usable")}</span>}
                       </span>
                     </button>
                   </li>
@@ -279,23 +285,24 @@ export function PickDialog() {
             {!current && anyLoading && (
               <div className="empty">
                 <LoaderCircle className="spin" size={28} />
-                <p>Asking yt-dlp what's there…</p>
+                <p>{t("Asking yt-dlp what's there…")}</p>
               </div>
             )}
             {!current && !anyLoading && (
               <div className="empty">
                 <TriangleAlert size={28} />
-                <p>None of the sources could be read.</p>
+                <p>{t("None of the sources could be read.")}</p>
                 <p className="muted small">
-                  Play the video for a few seconds so its stream loads, then click the button on the video again.
-                  If you had to sign in, set cookies to "Built-in browser" in Settings.
+                  {t(
+                    'Play the video for a few seconds so its stream loads, then click the button on the video again. If you had to sign in, set cookies to "Built-in browser" in Settings.',
+                  )}
                 </p>
               </div>
             )}
             {current && currentProbe?.loading && (
               <div className="empty">
                 <LoaderCircle className="spin" size={28} />
-                <p>Reading {current.title.toLowerCase()}…</p>
+                <p>{t("Reading {what}…", { what: lang() === "en" ? current.title.toLowerCase() : current.title })}</p>
               </div>
             )}
             {current && currentProbe?.error && (
@@ -316,10 +323,11 @@ export function PickDialog() {
         {picked.mseUrl && picked.tab && !drm && (
           <footer className="pick-record">
             <div>
-              <p><b>None of these work?</b> Record from the player instead.</p>
+              <p>{tx("{b} Record from the player instead.", { b: <b>{t("None of these work?")}</b> })}</p>
               <p className="muted small">
-                The app saves what the player loads while the video plays: play it from the start and let it run.
-                It stops at the end, or when you press "Stop and save" in Downloads. Not possible for DRM-protected video.
+                {t(
+                  'The app saves what the player loads while the video plays: play it from the start and let it run. It stops at the end, or when you press "Stop and save" in Downloads. Not possible for DRM-protected video.',
+                )}
               </p>
             </div>
             <button
@@ -329,7 +337,7 @@ export function PickDialog() {
                 try {
                   const job = await api.mseRecordStart(picked.tab!, picked.mseUrl!, picked.pageTitle, picked.pageUrl);
                   useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }));
-                  notify({ kind: "info", text: "Recording from the player. Keep the video playing.", action: { label: "View", run: () => setView("queue") } });
+                  notify({ kind: "info", text: t("Recording from the player. Keep the video playing."), action: { label: t("View"), run: () => setView("queue") } });
                   close();
                 } catch (e) {
                   notify({ kind: "error", text: errorText(e) });
@@ -338,7 +346,7 @@ export function PickDialog() {
                 }
               }}
             >
-              {startingRec ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Circle size={14} className="rec-dot" aria-hidden />} Record from the player
+              {startingRec ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Circle size={14} className="rec-dot" aria-hidden />} {t("Record from the player")}
             </button>
           </footer>
         )}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { Clock, Star } from "lucide-react";
 import { api, type Suggestion } from "../lib/api";
 import { host } from "../lib/format";
+import { t } from "../i18n";
 
 interface Props {
   value: string;
@@ -80,7 +81,7 @@ export function AddressInput({ value, onChange, onPick, onOpenChange, inputRef }
 
   return (
     <div className="address">
-      <label className="sr-only" htmlFor="address">Address or search</label>
+      <label className="sr-only" htmlFor="address">{t("Address or search")}</label>
       <input
         id="address"
         ref={inputRef}
@@ -92,7 +93,7 @@ export function AddressInput({ value, onChange, onPick, onOpenChange, inputRef }
         aria-activedescendant={open && active >= 0 ? `suggestion-${active}` : undefined}
         spellCheck={false}
         autoComplete="off"
-        placeholder="Search or type an address"
+        placeholder={t("Search or type an address")}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
@@ -102,7 +103,7 @@ export function AddressInput({ value, onChange, onPick, onOpenChange, inputRef }
         onFocus={(e) => e.currentTarget.select()}
         onBlur={close}
       />
-      <ul id="address-suggestions" role="listbox" aria-label="Suggestions" className="suggestions" hidden={!open}>
+      <ul id="address-suggestions" role="listbox" aria-label={t("Suggestions")} className="suggestions" hidden={!open}>
         {open &&
           items.map((s, i) => (
             <li
@@ -119,7 +120,7 @@ export function AddressInput({ value, onChange, onPick, onOpenChange, inputRef }
               {s.bookmarked ? <Star size={14} aria-hidden className="star-on" /> : <Clock size={14} aria-hidden />}
               <span className="s-title">{s.title || host(s.url)}</span>
               <span className="muted small s-url">{s.url}</span>
-              {s.bookmarked && <span className="sr-only">, bookmarked</span>}
+              {s.bookmarked && <span className="sr-only">{t(", bookmarked")}</span>}
             </li>
           ))}
       </ul>

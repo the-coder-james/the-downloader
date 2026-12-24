@@ -329,6 +329,8 @@ pub async fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> CmdResul
 
     let mut t = String::new();
     t.push_str(&format!("The Downloader {}\n", app.package_info().version));
+    let crashes = crate::crashlog::reports();
+    t.push_str(&format!("Crash reports saved: {}{}\n", crashes.len(), crashes.first().map(|(n, _)| format!(" (latest: {n})")).unwrap_or_default()));
     t.push_str(&format!("OS: {} {} ({})\n", std::env::consts::OS, std::env::consts::ARCH, os_version()));
     for tool in &tools.tools {
         t.push_str(&format!(
@@ -396,6 +398,45 @@ pub fn redact(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The UI tells which language it is shown in ("en" or "ja").
+#[tauri::command]
+pub fn set_ui_language(state: State<'_, AppState>, language: String) {
+    let lang = if language == "ja" { "ja" } else { "en" };
+    if let Ok(mut l) = state.ui_language.write() {
+        *l = lang.into();
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashReports {
+    pub count: usize,
+    /// When the newest was written (ms).
+    pub latest: Option<u64>,
+}
+
+/// How many crash reports are saved (they never leave this computer).
+#[tauri::command]
+pub fn crash_reports() -> CrashReports {
+    let list = crate::crashlog::reports();
+    CrashReports { count: list.len(), latest: list.first().map(|(_, ms)| *ms) }
+}
+
+/// The UI's error screen saves what broke it.
+#[tauri::command]
+pub fn report_ui_crash(message: String, stack: String) -> CmdResult<()> {
+    let message: String = message.chars().take(2000).collect();
+    let stack: String = stack.chars().take(20_000).collect();
+    crate::crashlog::write("ui", &message, &stack).map(|_| ()).ok_or_else(|| "Could not save the crash report".into())
+}
+
+#[tauri::command]
+pub fn open_crash_folder(app: AppHandle) -> CmdResult<()> {
+    let dir = crate::crashlog::crash_dir().ok_or("No log folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1072,11 +1113,17 @@ fn report_clone(r: &MediaReport) -> MediaReport {
 pub struct PageConfig {
     pub css: Option<String>,
     pub overlay: bool,
+    /// "en" or "ja", for the overlay button.
+    pub lang: &'static str,
 }
 
 #[tauri::command]
 pub fn page_config(webview: Webview, state: State<'_, AppState>) -> CmdResult<PageConfig> {
     from_browser(&webview)?;
     let url = webview.url().map(|u| u.to_string()).unwrap_or_default();
-    Ok(PageConfig { css: state.blocker.cosmetic_css(&url), overlay: state.settings().show_overlay })
+    Ok(PageConfig {
+        css: state.blocker.cosmetic_css(&url),
+        overlay: state.settings().show_overlay,
+        lang: if state.japanese() { "ja" } else { "en" },
+    })
 }
