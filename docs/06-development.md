@@ -112,6 +112,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | Area | Tests |
 |---|---|
 | Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation; a whole-file Blob in a cross-origin iframe: picked with its URL, sent in order with its size, only by the frame that made it, and the save request never reaches a frame of another origin; a real VP9 MediaSource in a cross-origin iframe: picked with its URL, recording sends the stored init segment first, then appends in order, ends at end of stream or on stop, an EME player is refused with no data, other origins never see the request |
+| Browser extension (`scripts/extension.test.mjs`) | In real Chrome: fixed ID, per-tab detection (stream and file kept, segment skipped, new page resets), classification, native messaging to the app's binary in connector mode (registered in a throwaway profile). Needs `cargo build` first |
 | UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
@@ -121,6 +122,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | `browser.rs` | Address bar input, app-origin detection, the "Dangerous site blocked" page (escaped, self-contained) |
 | `mserec.rs` | Init segment and encryption detection (MP4 boxes, WebM ContentEncryption), tracks and parts, every refusal (other tab, wrong token, media before init, encrypted, not a stream, skipped track, too many tracks, oversize), discard and closed tabs, start-up cleanup touches only its own leftovers; with ffmpeg, a real H.264 + AAC recording with a quality switch becomes one MP4 with both parts |
 | `nre.rs` | DRM detection in manifests (DASH, Smooth, HLS FairPlay/Widevine/PlayReady/SAMPLE-AES, AES-128 allowed), media playlists of a master, a command line with no decryption options, progress from redraws, error and crash text, free names |
+| `companion.rs` | Framing and its size cap, requests, browser-launch detection, registrations name only our extension and leave others alone, listener + connector (token, mode 600, stale endpoint) |
 | `safebrowsing.rs` | Expressions for Google's documented examples, canonicalization, response handling (canary, frame-only, unknown, other hashes), key shape; ignored: a made-up key refused, Keychain round trip, a real match with `TDL_SAFE_BROWSING_KEY` |
 | `scriptlets.rs` | Pinned files, the trust rule (trusted scriptlets never injected), IP-address hosts; ignored: the real pipeline (download, verify, Deno) and dumping the real script |
 | `pagescript.rs` | The wrapper (marker, `scriptletGlobals`) |
@@ -135,7 +137,7 @@ The app log then shows each scenario step, each layout change and where each tab
 
 ## CI and releases
 
-- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm run a11y` and `npm run test:detector` on Ubuntu.
+- `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm run a11y`, `npm run test:detector` and `npm run test:extension` on Ubuntu.
 - `.github/workflows/release.yml`: on a `v*` tag, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), and attaches them to a **draft** GitHub release.
 
 To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then `git tag v0.2.0 && git push --tags`, check the draft and publish it.
@@ -191,6 +193,7 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] Settings → Protection → Private DNS → Cloudflare → pages still load. On a network that blocks it, pages fail until it is switched off.
 - [ ] Settings → Protection → Google Safe Browsing → paste a real key → Save key → "A key is saved…". Visit https://testsafebrowsing.appspot.com/s/phishing.html → "Dangerous site blocked … Advisory provided by Google". Remove key → the switch turns off.
 - [ ] macOS: Anti-adblock fixes on (with "uBlock filters") → status "ready (N scriptlets)"; a site with an anti-adblock wall no longer shows it.
+- [ ] Settings → Browser extension → Connect (Chrome) → load `extension/` unpacked → on a video page, the badge counts streams → popup "Connected to The Downloader" → Send → the pick dialog opens in the app. Repeat with Firefox (`npm run build:extension`, Load Temporary Add-on), Edge and Brave. Quit the app, Send again → it starts.
 - [ ] A known malware address → the tab shows "Dangerous site blocked" with the address; Back returns.
 - [ ] Settings → Protection → tick "uBlock filters" and a regional list → Save → they show as downloaded a moment later.
 - [ ] "Allow ads on this site" → reload → ad count for that site stops rising.

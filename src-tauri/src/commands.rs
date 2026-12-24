@@ -709,6 +709,107 @@ pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, t
     }
 }
 
+// ---------- browser extension (companion.rs, ADR-0016) ----------
+
+/// A "send" from the extension: opens the pick dialog with what it found.
+pub fn from_extension(app: &AppHandle, req: crate::companion::Request) -> crate::companion::Reply {
+    use crate::companion::{Reply, Request};
+    let Request::Send { page_url, page_title, target_url, streams } = req else {
+        return Reply { ok: true, version: None, error: None };
+    };
+    let page = detect::clean_url(&page_url).map(|u| u.to_string()).unwrap_or_default();
+    let title: String = page_title.chars().take(300).collect();
+    let now = crate::state::now_ms();
+    let mut candidates: Vec<DetectedMedia> = Vec::new();
+    for s in streams.iter().take(50) {
+        let Some(u) = detect::clean_url(&s.url) else { continue };
+        let mime = s.mime.as_deref().filter(|m| m.len() <= 100);
+        let Some(kind) = detect::classify(&u, mime) else { continue };
+        if candidates.iter().any(|c| c.url == u.as_str()) {
+            continue;
+        }
+        candidates.push(DetectedMedia {
+            id: uuid::Uuid::new_v4().to_string(),
+            url: u.to_string(),
+            kind: kind.into(),
+            mime: mime.map(str::to_string),
+            page_url: page.clone(),
+            page_title: title.clone(),
+            frame_url: page.clone(),
+            detected_at: now,
+        });
+    }
+    let direct_url = target_url.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
+    if page.is_empty() && candidates.is_empty() && direct_url.is_none() {
+        return Reply::error("Nothing to download on this page");
+    }
+    let picked = detect::PickedVideo {
+        page_url: page,
+        page_title: title,
+        frame_url: String::new(),
+        direct_url,
+        is_blob: false,
+        width: None,
+        height: None,
+        duration: None,
+        candidates,
+        blob_url: None,
+        mse_url: None,
+        tab: None,
+    };
+    log::info!("from the browser extension: {} stream(s)", picked.candidates.len());
+    let _ = app.emit_to("main", "media-picked", picked);
+    browser::focus_main(app);
+    Reply { ok: true, version: None, error: None }
+}
+
+/// The browsers the app can register with, and whether it is.
+#[tauri::command]
+pub fn companion_status() -> Vec<crate::companion::BrowserTarget> {
+    crate::companion::browsers()
+}
+
+/// Registers the app with every browser found (or one, by id).
+#[tauri::command]
+pub fn companion_connect(app: AppHandle, id: Option<String>) -> CmdResult<Vec<crate::companion::BrowserTarget>> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mut errors = Vec::new();
+    for t in crate::companion::browsers().iter().filter(|t| t.present && id.as_deref().is_none_or(|i| i == t.id)) {
+        if let Err(e) = crate::companion::connect(t, &exe, &dir) {
+            errors.push(format!("{}: {e}", t.name));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    Ok(crate::companion::browsers())
+}
+
+/// Shows the extension's folder (bundled with the app) for "Load unpacked".
+#[tauri::command]
+pub fn companion_show_extension(app: AppHandle) -> CmdResult<()> {
+    let bundled = app.path().resource_dir().ok().map(|d| d.join("extension"));
+    let dir = bundled
+        .filter(|d| d.join("manifest.json").is_file())
+        .or_else(|| {
+            // Development builds: the source folder.
+            let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../extension");
+            (cfg!(debug_assertions) && dev.join("manifest.json").is_file()).then_some(dev)
+        })
+        .ok_or("The extension folder is missing from this installation")?;
+    app.opener().reveal_item_in_dir(dir.join("manifest.json")).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn companion_disconnect(app: AppHandle, id: Option<String>) -> CmdResult<Vec<crate::companion::BrowserTarget>> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    for t in crate::companion::browsers().iter().filter(|t| id.as_deref().is_none_or(|i| i == t.id)) {
+        crate::companion::disconnect(t, &dir)?;
+    }
+    Ok(crate::companion::browsers())
+}
+
 // ---------- scriptlets (scriptlets.rs, ADR-0015) ----------
 
 /// Switches scriptlets on (preparing them once, in the background) or off.

@@ -6,6 +6,7 @@ import { timeAgo } from "../lib/format";
 import { useApp } from "../store";
 import { DiagnosticsSettings, ToolsSettings } from "../components/ToolsSettings";
 import { SafeBrowsingSettings } from "../components/SafeBrowsingSettings";
+import { ExtensionSettings } from "../components/ExtensionSettings";
 
 export function SettingsView() {
   const saved = useApp((s) => s.settings);
@@ -319,6 +320,8 @@ export function SettingsView() {
           </div>
         ))}
       </section>
+
+      <ExtensionSettings />
 
       <ToolsSettings draft={draft} set={set} />
 

@@ -6,6 +6,7 @@ A cross-platform desktop app (macOS, Windows, Linux) that downloads web videos, 
 - **Built-in browser**: tabs inside the app window, with found streams listed beside the page. Videos a page holds in memory can be saved from the page, and players with no stream address can be recorded while they play (never DRM-protected ones). Bookmarks, history and address suggestions. A "Download this video" button appears on any video you point at (or press Alt+Shift+D). The app finds the stream behind the `blob:` player (HLS, DASH, Smooth Streaming or a plain file) and hands it to yt-dlp.
 - **Protection**: ads, trackers, malware and phishing sites, pop-ups and drive-by downloads are blocked in the built-in browser. On macOS ad rules apply to full addresses through WebKit's own content blocker; dangerous sites show a warning page; extra and regional lists can be switched on.
 - **Downloads**: a queue with live progress, cancel, retry, open and show in folder, kept across restarts, with plain-language error messages.
+- **Browser extension**: send videos from Chrome, Edge, Brave or Firefox to the app; it lists the streams a page loads and opens the app's pick dialog.
 - **Copied links** (opt-in): copy a video link anywhere, switch to the app, and it offers to download it.
 - **No setup**: on first run the app offers to download yt-dlp, ffmpeg and Deno from their official releases, verifies each checksum, and keeps yt-dlp up to date.
 

@@ -4,6 +4,7 @@ mod blocker;
 mod browser;
 mod clipboard;
 mod commands;
+mod companion;
 mod cookies;
 mod detect;
 mod doh;
@@ -36,6 +37,13 @@ use crate::managed::Tool;
 use crate::state::{now_ms, AppState, Job, Slots};
 
 pub fn run() {
+    // Started by a browser as the extension's connector: no window, one
+    // message, then exit (companion.rs).
+    let args: Vec<String> = std::env::args().collect();
+    if companion::is_host_invocation(&args) {
+        companion::run_host();
+        return;
+    }
     tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -129,6 +137,18 @@ pub fn run() {
 
             if settings_scriptlets {
                 commands::set_up_scriptlets(&handle, true);
+            }
+
+            // The browser extension's connector talks to this (companion.rs).
+            if let Ok(dir) = app.path().app_data_dir() {
+                let app_handle = handle.clone();
+                let version = app.package_info().version.to_string();
+                let started = tauri::async_runtime::block_on(companion::serve(dir, version, move |req| {
+                    commands::from_extension(&app_handle, req)
+                }));
+                if let Err(e) = started {
+                    log::warn!("the browser extension connector could not start: {e}");
+                }
             }
 
             // Build the filter engines from disk, then refresh stale lists.
@@ -234,6 +254,10 @@ pub fn run() {
             commands::blob_chunk,
             commands::blob_done,
             commands::mse_record_start,
+            commands::companion_status,
+            commands::companion_connect,
+            commands::companion_disconnect,
+            commands::companion_show_extension,
             commands::safe_browsing_set_key,
             commands::safe_browsing_clear_key,
             commands::safe_browsing_status,
@@ -280,6 +304,9 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.places.save_if_dirty();
+                    if let Ok(dir) = app.path().app_data_dir() {
+                        companion::stop(&dir);
+                    }
                     // Don't leave yt-dlp or its ffmpeg running (live recordings never end).
                     for pid in state.jobs.lock().unwrap().values().filter_map(|j| j.pid) {
                         tools::kill_tree(pid);

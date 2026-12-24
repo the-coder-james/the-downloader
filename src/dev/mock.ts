@@ -160,6 +160,13 @@ export function installMock() {
         if (u.includes("/live/")) return { ...probe, title: "Harbour webcam (live)", isLive: true, liveFromStart: true, duration: null, subtitles: [], audioLanguages: [] };
         return u.includes("/playlist/") ? playlistProbe : probe;
       }
+      case "companion_status": case "companion_connect": case "companion_disconnect":
+        return [
+          { id: "chrome", name: "Google Chrome", firefox: false, present: true, connected: true },
+          { id: "brave", name: "Brave", firefox: false, present: true, connected: false },
+          { id: "firefox", name: "Firefox", firefox: true, present: true, connected: false },
+          { id: "edge", name: "Microsoft Edge", firefox: false, present: false, connected: false },
+        ];
       case "safe_browsing_status": return { keySaved: new URLSearchParams(location.search).has("sbkey"), lastError: null };
       case "safe_browsing_set_key": return { keySaved: true, lastError: null };
       case "safe_browsing_clear_key": return { keySaved: false, lastError: null };

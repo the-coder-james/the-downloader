@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-show-extension"
+description = "Enables the companion_show_extension command without any pre-configured scope."
+commands.allow = ["companion_show_extension"]
+
+[[permission]]
+identifier = "deny-companion-show-extension"
+description = "Denies the companion_show_extension command without any pre-configured scope."
+commands.deny = ["companion_show_extension"]

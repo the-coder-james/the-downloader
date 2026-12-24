@@ -65,3 +65,11 @@ jobs:
       - name: Tests
         working-directory: src-tauri
         run: cargo test
+
+      - name: Browser extension tests (headless Chrome, native messaging to the app's binary)
+        if: runner.os == 'Linux'
+        run: |
+          (cd src-tauri && cargo build)
+          npm run test:extension
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

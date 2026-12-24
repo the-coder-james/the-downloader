@@ -155,6 +155,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `nre.rs` | The optional second engine (ADR-0011): manifest DRM check (DASH, Smooth, HLS key formats, first media playlists), command line without any decryption options, progress from its redrawn console line, result and error text |
 | `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
 | `mserec.rs` | Recording from the player (ADR-0010): per-track parts from init segments, encryption refusal, limits, ffmpeg join and mux, closed-tab save, start-up cleanup of leftovers |
+| `companion.rs` | Browser extension companion (ADR-0016): native-messaging framing, the connector mode of the binary, the loopback listener with its token, browser registrations |
 | `safebrowsing.rs` | Optional Google Safe Browsing (ADR-0014): canonicalization and expressions, hash-prefix lookups, verdict cache, the key in the system's credential store |
 | `scriptlets.rs` | Optional scriptlets (ADR-0015): pinned uBlock Origin sources, sandboxed Deno conversion, cache |
 | `pagescript.rs` | Puts a page's scriptlets into its tab before it loads (macOS): user-script swap, first-page script, wrapper |

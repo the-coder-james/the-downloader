@@ -102,7 +102,19 @@ Planned approach per platform:
 
 Also: uBlock-style scriptlets (`injected_script` from adblock-rust, with the uBO resources file) behind a setting; a proper "Dangerous site blocked" page instead of a notice; list choice in Settings (regional lists, uBlock filters, HaGeZi Pro); optional DNS-over-HTTPS for the browser; an optional, opt-in Safe Browsing lookup (documented privacy trade-off).
 
-## Phase 5: browser extension companion (≈ 3 weeks)
+## Phase 5: browser extension companion (≈ 3 weeks), in progress
+
+Status as of 2026-12-24, on branch `phase-5` (ADR-0016):
+
+| Work | Status |
+|---|---|
+| Manifest V3 extension (Chromium and Firefox from the same files): per-tab stream detection with `webRequest`, popup, context menu, fixed extension ID | ✅ Built. Tested in real Chrome (`npm run test:extension`, also in CI) |
+| Native messaging: the app's binary as the connector, loopback + token to the running app, which opens its pick dialog | ✅ Built. End-to-end on macOS: Chrome → connector → running app |
+| Settings → Browser extension: connect / disconnect per browser, show the extension folder | ✅ Built (macOS/Linux folders; Windows registry via `reg.exe`, untested) |
+| Store listings (Chrome Web Store, Firefox Add-ons, Edge Add-ons) | ⏳ To do (needs publisher accounts; add the store IDs to the registration) |
+| Manual checks: Firefox, Edge, Brave; Windows and Linux | ⏳ To do |
+
+Original plan:
 
 - A Manifest V3 extension (Chrome, Edge, Brave, Firefox) that reuses the detector logic, plus `webRequest` (Firefox) and `declarativeNetRequest` / `devtools.network` (Chromium) to see media requests in the user's real browser.
 - Native messaging host (installed by the app) to send "download this" with the page URL, stream URL, referer and, if the user allows it, cookies for that site.

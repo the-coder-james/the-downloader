@@ -15,7 +15,9 @@
     "tauri": "tauri",
     "test:rust": "cd src-tauri && cargo test",
     "a11y": "node scripts/a11y.mjs",
-    "test:detector": "node scripts/detector.test.mjs"
+    "test:detector": "node scripts/detector.test.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "test:extension": "node scripts/extension.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

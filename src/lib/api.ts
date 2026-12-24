@@ -39,6 +39,16 @@ export interface Settings {
   scriptlets: boolean;
 }
 
+export interface BrowserTarget {
+  id: string;
+  name: string;
+  firefox: boolean;
+  /** The browser seems installed. */
+  present: boolean;
+  /** The app is registered with it. */
+  connected: boolean;
+}
+
 export interface SafeBrowsingStatus {
   /** A key is saved. The key itself never comes back to the UI. */
   keySaved: boolean;
@@ -316,6 +326,10 @@ export const api = {
     invoke<JobInfo>("blob_save", { tab, blobUrl, title, pageUrl }),
   mseRecordStart: (tab: string, mseUrl: string, title: string, pageUrl: string) =>
     invoke<JobInfo>("mse_record_start", { tab, mseUrl, title, pageUrl }),
+  companionStatus: () => invoke<BrowserTarget[]>("companion_status"),
+  companionConnect: (id?: string) => invoke<BrowserTarget[]>("companion_connect", { id: id ?? null }),
+  companionDisconnect: (id?: string) => invoke<BrowserTarget[]>("companion_disconnect", { id: id ?? null }),
+  companionShowExtension: () => invoke<void>("companion_show_extension"),
   safeBrowsingSetKey: (key: string) => invoke<SafeBrowsingStatus>("safe_browsing_set_key", { key }),
   safeBrowsingClearKey: () => invoke<SafeBrowsingStatus>("safe_browsing_clear_key"),
   safeBrowsingStatus: () => invoke<SafeBrowsingStatus>("safe_browsing_status"),

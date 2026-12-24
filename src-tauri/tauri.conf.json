@@ -27,6 +27,9 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.0"
+    },
+    "resources": {
+      "../extension/": "extension/"
     }
   }
 }
