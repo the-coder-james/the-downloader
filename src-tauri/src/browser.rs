@@ -491,7 +491,7 @@ pub fn focus_main(app: &AppHandle) {
     }
 }
 
-fn home(app: &AppHandle) -> Url {
+pub(crate) fn home(app: &AppHandle) -> Url {
     normalize_input(&app.state::<AppState>().settings().home_page)
         .unwrap_or_else(|_| Url::parse("https://duckduckgo.com/").unwrap())
 }

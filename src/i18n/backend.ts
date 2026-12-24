@@ -79,6 +79,10 @@ const EXACT: Record<string, string> = {
   "The part to keep must be within the video": "残す部分は動画の範囲内にしてください",
   "The start time has passed. Choose a later time, or start it now.": "開始時刻を過ぎています。もっと後の時刻を選ぶか、今すぐ開始してください。",
   "Downloads can be scheduled at most 30 days ahead.": "ダウンロードを予約できるのは 30 日先までです。",
+  "The part kept came out empty. This site may not let part of a file be downloaded on its own: download the whole video instead.":
+    "残した部分が空になりました。このサイトではファイルの一部だけをダウンロードできない可能性があります。動画全体をダウンロードしてください。",
+  "The yt-dlp release is not signed with yt-dlp's key, so it was not installed": "yt-dlp のリリースに yt-dlp の鍵による署名がないため、インストールしませんでした",
+  "yt-dlp's signing key in the app is not the expected one": "アプリ内の yt-dlp の署名鍵が想定と異なります",
   "The file is no longer there. It may have been moved or deleted.": "ファイルが見つかりません。移動または削除された可能性があります。",
   "The release file is not on the project's own download page": "リリースファイルがプロジェクト公式のダウンロードページにありません",
   "The stream address returned something too large to be a playlist.": "ストリームのアドレスから返されたデータが大きすぎ、プレイリストではないようです。",

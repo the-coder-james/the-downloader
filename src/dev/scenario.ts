@@ -159,7 +159,8 @@ export async function runBlobScenario(pageUrl: string, dir: string) {
     step(`picked=${got} blobUrl=${picked?.blobUrl ?? ""} tab=${picked?.tab ?? ""}`);
     if (!picked?.blobUrl || !picked.tab) throw new Error("no blob pick");
     const job = await api.blobSave(picked.tab, picked.blobUrl, picked.pageTitle, picked.pageUrl);
-    useApp.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job }, picked: null }));
+    useApp.getState().upsertJob(job);
+    useApp.setState({ picked: null });
     await until(() => ["done", "error"].includes(useApp.getState().jobs[job.id]?.status ?? ""), 30_000);
     const j = useApp.getState().jobs[job.id];
     step(`status=${j?.status} bytes=${j?.downloadedBytes ?? 0} file=${j?.filePath ?? ""} error=${j?.error ?? ""}`);

@@ -133,12 +133,14 @@ The browser window loads hostile content, so the design limits what a page can r
 4. **No app origin for remote pages.** Navigations to `tauri.localhost`, `ipc.localhost`, `asset.localhost`, `file:` and other non-web schemes are refused.
 5. **Separate profile.** The browser has its own data folder (and `profile_identifier` on macOS), so site cookies never mix with the app UI, and the proxy setting never touches the main window.
 6. **Cookies stay local.** With "Built-in browser" sign-ins, cookies are written to a temporary `cookies.txt` (`0600` on Unix) for one yt-dlp run and deleted afterwards (`CookieFile` drop guard, also when writing fails). Files left by a crash or a quit during a download are removed at start-up and on quit.
+   - **One site's cookies.** Only the cookies of the address's site and its referer's (registrable domain, from the public suffix list) are written for a run.
    - **Private files.** Settings (which can hold a proxy password), download history, bookmarks and history, and the companion token are written through `files::write_private`: a unique temporary file created `0600`, then renamed. Two saves can't mix, and an unreadable file is kept as `.bad` instead of being overwritten.
-7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate.
+7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate. Pages can't use it to reach this computer or the local network: a name is resolved once, local addresses (loopback, private, link-local, CGNAT, IPv4-in-IPv6) are refused unless the user opened that host themselves (`proxy::LocalAccess`), and the connection goes to the address that was checked, so DNS rebinding gets nothing. Page reports can't name local addresses either, unless the page is local itself.
 8. **Main window CSP.** `default-src 'self'`; images may come from https (for thumbnails); connections only to the IPC.
 9. **Non-video downloads are refused** in the browser window (installers and archives are a classic malware route); media downloads are handed to yt-dlp instead.
 10. **No file-system permissions for the UI.** The main window has no opener or file-system plugin permission. "Open" and "Show in folder" are Rust commands that take a job id and use the path the job recorded.
-11. **Tools are verified before use.** Downloaded tools must match their published SHA-256, and archive entries are reduced to plain file names before writing (ADR-0007).
+11. **Tools are verified before use.** Downloaded tools must match their published SHA-256, and archive entries are reduced to plain file names before writing (ADR-0007). yt-dlp's checksum list must also carry a valid signature from yt-dlp's release key, which the app carries (fingerprint `AC0CBBE6848D6A873464AF4E57CF65933B5A7581`).
+12. **Iframes have no IPC.** Tauri gives IPC to the top frame only. A video saved or recorded from a cross-origin player is sent by its iframe through the top frame over a private `MessageChannel`, for the four transfer commands only (`blob_chunk`, `blob_done`, `mse_chunk`, `mse_end`); Rust checks each transfer's token, tab, order and size as before.
 
 Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 

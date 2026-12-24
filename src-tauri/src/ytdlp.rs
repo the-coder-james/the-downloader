@@ -392,7 +392,7 @@ async fn probe_once(app: &AppHandle, req: ProbeRequest) -> Result<ProbeResult, S
     let url = detect::clean_url(&req.url).ok_or("Enter a web address that starts with http:// or https://")?;
     let settings = app.state::<AppState>().settings();
     let bin = tools::ytdlp_usable(&settings).await?;
-    let (cookie_args, _guard) = cookies::args(app, &settings).await;
+    let (cookie_args, _guard) = cookies::args(app, &settings, &[Some(url.as_str()), req.referer.as_deref()]).await;
 
     let mut args = base_args();
     // Playlists are listed, not resolved video by video (that takes minutes).
@@ -556,6 +556,10 @@ pub fn download_args_marked(s: &Settings, req: &DownloadRequest, cookie_args: Ve
     }
     if let Some(sec) = section(req.trim_start, req.trim_end) {
         args.extend(["--download-sections".into(), sec]);
+        if req.exact_cut {
+            // Re-encodes around the cuts so the part starts and ends where asked.
+            args.push("--force-keyframes-at-cuts".into());
+        }
     }
     if !audio_only {
         match req.compat.as_deref() {
@@ -713,6 +717,7 @@ mod tests {
             trim_start: None,
             trim_end: None,
             compat: None,
+            exact_cut: false,
             start_at: None,
         }
     }
@@ -873,6 +878,21 @@ mod tests {
     }
 
     #[test]
+    fn exact_cuts_only_with_a_part() {
+        let s = Settings::default();
+        let mut req = request("https://site.test/v");
+        req.exact_cut = true;
+        assert!(!download_args(&s, &req, vec![]).contains(&"--force-keyframes-at-cuts".to_string()), "nothing to cut");
+        req.trim_start = Some(1.0);
+        req.trim_end = Some(3.0);
+        let a = download_args(&s, &req, vec![]);
+        assert_eq!(after(&a, "--download-sections"), Some("*1-3"));
+        assert!(a.contains(&"--force-keyframes-at-cuts".to_string()));
+        req.exact_cut = false;
+        assert!(!download_args(&s, &req, vec![]).contains(&"--force-keyframes-at-cuts".to_string()));
+    }
+
+    #[test]
     fn download_args_put_url_after_separator() {
         let s = Settings { download_dir: "/tmp/dl".into(), ..Settings::default() };
         let req = DownloadRequest {
@@ -891,6 +911,7 @@ mod tests {
             trim_start: None,
             trim_end: None,
             compat: None,
+            exact_cut: false,
             start_at: None,
         };
         let a = download_args(&s, &req, vec![]);

@@ -41,8 +41,9 @@ export const download = {
   "Old devices and TVs (convert to H.264 if needed, slower)": "古い機器やテレビ（必要なら H.264 に変換、時間がかかります）",
   "Start at": "開始時刻",
   "Now instead": "今すぐにする",
-  "Trimming cuts at the nearest keyframes, so the part kept can start a moment early.":
-    "切り取りは最寄りのキーフレームで行うため、残す部分が少し早く始まることがあります。",
+  "Cut exactly (slower: re-encodes around the cuts)": "正確に切り取る（時間がかかります: 切り取り位置の前後を再エンコードします）",
+  "Without it, the cut is made at the nearest keyframes, so the part kept can start a moment early.":
+    "オフのときは最寄りのキーフレームで切り取るため、残す部分が少し早く始まることがあります。",
   "Hide ({n})": "隠す（{n}）",
   "Choose an exact format ({n})": "形式を細かく選ぶ（{n}）",
   Formats: "形式",

@@ -19,11 +19,13 @@ impl Drop for CookieFile {
 }
 
 /// yt-dlp arguments for the chosen cookie source. Keep the returned guard
-/// alive until yt-dlp has exited.
-pub async fn args(app: &AppHandle, s: &Settings) -> (Vec<String>, Option<CookieFile>) {
+/// alive until yt-dlp has exited. From the built-in browser, only the
+/// cookies of the sites of `urls` (the address and its referer) are passed.
+pub async fn args(app: &AppHandle, s: &Settings, urls: &[Option<&str>]) -> (Vec<String>, Option<CookieFile>) {
+    let sites = sites_of(urls);
     match s.cookie_source.as_str() {
         "none" => (vec![], None),
-        "builtin" => match export_builtin(app).await {
+        "builtin" => match export_builtin(app, &sites).await {
             Some(f) => (vec!["--cookies".into(), f.0.to_string_lossy().into_owned()], Some(f)),
             None => (vec![], None),
         },
@@ -33,10 +35,11 @@ pub async fn args(app: &AppHandle, s: &Settings) -> (Vec<String>, Option<CookieF
 
 /// Writes the built-in browser's cookies in Netscape format. Needs a browser
 /// tab to be open (all tabs share one profile).
-async fn export_builtin(app: &AppHandle) -> Option<CookieFile> {
+async fn export_builtin(app: &AppHandle, sites: &[String]) -> Option<CookieFile> {
     let webview = crate::browser::any_webview(app)?;
     // Reading cookies on the main thread deadlocks on Windows: use a worker.
-    let cookies = tauri::async_runtime::spawn_blocking(move || webview.cookies()).await.ok()?.ok()?;
+    let mut cookies = tauri::async_runtime::spawn_blocking(move || webview.cookies()).await.ok()?.ok()?;
+    cookies.retain(|c| c.domain().is_some_and(|d| for_sites(d, sites)));
     if cookies.is_empty() {
         return None;
     }
@@ -72,6 +75,28 @@ async fn export_builtin(app: &AppHandle) -> Option<CookieFile> {
     let guard = CookieFile(path);
     file.write_all(text.as_bytes()).ok()?;
     Some(guard)
+}
+
+/// A host's site: its registrable domain ("video.example.co.uk" →
+/// "example.co.uk"), or the host itself (an IP address, "localhost").
+fn site(host: &str) -> String {
+    let host = host.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+    psl::domain_str(&host).map(str::to_string).unwrap_or(host)
+}
+
+fn sites_of(urls: &[Option<&str>]) -> Vec<String> {
+    let mut sites: Vec<String> = urls
+        .iter()
+        .flatten()
+        .filter_map(|u| url::Url::parse(u).ok()?.host_str().map(site))
+        .collect();
+    sites.dedup();
+    sites
+}
+
+/// Whether a cookie set for `domain` belongs to one of `sites`.
+fn for_sites(domain: &str, sites: &[String]) -> bool {
+    sites.contains(&site(domain))
 }
 
 fn dir(app: &AppHandle) -> Option<PathBuf> {
@@ -113,6 +138,21 @@ mod tests {
         assert!(!ours.exists());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn passes_only_the_sites_cookies() {
+        let sites = sites_of(&[Some("https://video.example.co.uk/watch?v=1"), Some("https://www.news.test/article"), None]);
+        assert_eq!(sites, vec!["example.co.uk", "news.test"]);
+        assert!(for_sites(".example.co.uk", &sites));
+        assert!(for_sites("login.example.co.uk", &sites));
+        assert!(for_sites("news.test", &sites));
+        assert!(!for_sites("other.co.uk", &sites), "a different site under the same suffix");
+        assert!(!for_sites(".bank.test", &sites));
+        assert!(!for_sites("co.uk", &sites));
+        let local = sites_of(&[Some("http://192.168.1.20:8096/video.m3u8")]);
+        assert!(for_sites("192.168.1.20", &local) && !for_sites("192.168.1.21", &local));
+        assert!(sites_of(&[Some("not a url"), None]).is_empty());
     }
 
     #[test]

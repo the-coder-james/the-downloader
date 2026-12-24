@@ -12,6 +12,8 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | Ad and malware engine | **adblock-rust** (`adblock` crate) | 0.14, without `single-thread`, so the engine is `Send + Sync` | Brave's engine: reads EasyList/uBO syntax, network and cosmetic rules, and can later export Apple content-blocking rules |
 | HTTP client (filter lists, tools) | reqwest | 0.12, rustls | Pure-Rust TLS, no OpenSSL to ship |
 | Checksums and archives | sha2 0.11, zip 9 (zlib-rs inflate only), tar 0.4, xz2 0.1 (static liblzma) | | Verify and unpack downloaded tools with no system libraries |
+| Signatures | pgp (rPGP) 0.23, without bzip2 | | Checks yt-dlp's signed checksum list against its release key, in pure Rust |
+| Sites of cookies | psl 2.1 | | Public suffix list, to give yt-dlp only one site's cookies |
 | Logging | tauri-plugin-log 2.10 + log | | Rotating log file in the OS log folder |
 | Binary discovery | which | 8 | Finds tools on `PATH` |
 | UI framework | React | 19.3 | Mature, widely known; enough for four screens and a dialog |

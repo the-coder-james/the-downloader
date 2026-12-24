@@ -147,6 +147,9 @@ pub fn record(
 ) -> Option<DetectedMedia> {
     let url = clean_url(report.url.as_deref()?)?;
     let kind = classify(&url, report.mime.as_deref())?;
+    if !may_point_at(page_url, &url) {
+        return None;
+    }
     let url_s = url.to_string();
     if list.iter().any(|d| d.url == url_s) {
         return None;
@@ -172,6 +175,13 @@ pub fn record(
         list.drain(..excess);
     }
     Some(entry)
+}
+
+/// Whether a page may hand the app this address: an address on this computer
+/// or the local network only comes from a page that is local itself, so a
+/// site can't aim yt-dlp at a router or a local server.
+pub fn may_point_at(page_url: &str, target: &Url) -> bool {
+    !crate::proxy::names_local_host(target) || Url::parse(page_url).is_ok_and(|p| crate::proxy::names_local_host(&p))
 }
 
 /// Limits "picked" reports: a page can send them itself, without any click.
@@ -203,10 +213,12 @@ pub fn picked(
     page_url: &str,
     page_title: &str,
 ) -> PickedVideo {
+    let allowed = |u: Url| may_point_at(page_url, &u).then_some(u);
     let frame_url = report
         .frame_url
         .as_deref()
         .and_then(clean_url)
+        .and_then(allowed)
         .map(|u| u.to_string())
         .unwrap_or_else(|| page_url.to_string());
     let hinted: Vec<String> = report
@@ -215,7 +227,7 @@ pub fn picked(
         .unwrap_or_default()
         .into_iter()
         .take(50)
-        .filter_map(|c| clean_url(&c).map(|u| u.to_string()))
+        .filter_map(|c| clean_url(&c).and_then(allowed).map(|u| u.to_string()))
         .collect();
 
     // Streams the clicked frame saw, plus everything else seen on this page.
@@ -237,6 +249,7 @@ pub fn picked(
         .url
         .as_deref()
         .and_then(clean_url)
+        .and_then(allowed)
         .map(|u| u.to_string());
     PickedVideo {
         page_url: page_url.to_string(),
@@ -265,6 +278,25 @@ pub fn picked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_targets_only_from_local_pages() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        assert!(!may_point_at("https://site.test/watch", &u("http://192.168.1.1/x.m3u8")));
+        assert!(!may_point_at("https://site.test/watch", &u("http://localhost:9000/admin")));
+        assert!(may_point_at("https://site.test/watch", &u("https://cdn.test/x.m3u8")));
+        assert!(may_point_at("http://192.168.1.20:8096/web", &u("http://192.168.1.20:8096/video.m3u8")), "a local media server's own page");
+        let mut list = Vec::new();
+        let report = |url: &str| MediaReport {
+            kind: "stream".into(), url: Some(url.into()), mime: None, frame_url: None, title: None, candidates: None,
+            is_blob: None, width: None, height: None, duration: None, blob_url: None, mse_url: None,
+        };
+        assert!(record(&mut list, &report("http://127.0.0.1:8080/live.m3u8"), "https://site.test/", "").is_none());
+        assert!(record(&mut list, &report("https://cdn.test/live.m3u8"), "https://site.test/", "").is_some());
+        let picked = picked(&list, &MediaReport { kind: "picked".into(), url: Some("http://10.0.0.1/v.mp4".into()), frame_url: Some("http://10.0.0.1/".into()), ..report("http://10.0.0.1/v.mp4") }, "https://site.test/", "");
+        assert_eq!(picked.direct_url, None);
+        assert_eq!(picked.frame_url, "https://site.test/");
+    }
 
     #[test]
     fn limits_picks_per_tab() {

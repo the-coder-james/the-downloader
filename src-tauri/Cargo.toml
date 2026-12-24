@@ -37,6 +37,8 @@ base64 = "0.22"
 # "static" builds liblzma from source, so no system library is needed at run time.
 xz2 = { version = "0.1", features = ["static"] }
 tauri-plugin-clipboard-manager = "2.5.0"
+pgp = { version = "0.23", default-features = false }
+psl = "2.1.283"
 
 [target.'cfg(unix)'.dependencies]
 # Stopping a download stops its whole process group (yt-dlp and the ffmpeg it starts).

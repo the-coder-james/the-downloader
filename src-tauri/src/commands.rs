@@ -446,6 +446,15 @@ pub async fn browser_state(app: AppHandle) -> CmdResult<browser::BrowserSnapshot
     Ok(browser::snapshot(&app))
 }
 
+/// The user opens this page themselves (address bar, bookmark, home page):
+/// if it is on this computer or the local network, pages may reach it.
+fn user_opens(app: &AppHandle, url: Option<&url::Url>) {
+    let url = url.cloned().unwrap_or_else(|| browser::home(app));
+    if let Some(host) = url.host_str() {
+        app.state::<AppState>().local_access.allow(host);
+    }
+}
+
 /// Opens a page in the active tab (or a new one / the browser window).
 #[tauri::command]
 pub async fn browser_open(app: AppHandle, url: Option<String>) -> CmdResult<String> {
@@ -453,12 +462,14 @@ pub async fn browser_open(app: AppHandle, url: Option<String>) -> CmdResult<Stri
         Some(u) => Some(browser::normalize_input(&u)?),
         None => None,
     };
+    user_opens(&app, target.as_ref());
     browser::open(&app, target).await
 }
 
 #[tauri::command]
 pub async fn browser_navigate(app: AppHandle, url: String) -> CmdResult<String> {
     let target = browser::normalize_input(&url)?;
+    user_opens(&app, Some(&target));
     browser::open(&app, Some(target)).await
 }
 
@@ -468,6 +479,7 @@ pub async fn browser_new_tab(app: AppHandle, url: Option<String>) -> CmdResult<S
         Some(u) => Some(browser::normalize_input(&u)?),
         None => None,
     };
+    user_opens(&app, target.as_ref());
     browser::new_tab(&app, target).await
 }
 
@@ -638,6 +650,7 @@ pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_u
         trim_start: None,
         trim_end: None,
         compat: None,
+        exact_cut: false,
         start_at: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");
@@ -944,6 +957,7 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
         trim_start: None,
         trim_end: None,
         compat: None,
+        exact_cut: false,
         start_at: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");

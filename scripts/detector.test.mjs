@@ -14,15 +14,20 @@ const DETECTOR = readFileSync(new URL("../src-tauri/src/detector.js", import.met
   "test-token",
 );
 
-// The stub records invokes in the top frame (subframes relay to it), and the
-// blob calls in whichever frame makes them. It also counts every blob request
-// a frame sees, before the detector can hide it.
+// Like the app, only the top frame has IPC: the stub records its invokes there,
+// including the save and record calls subframes relay to it. Subframes count
+// the relays they start. Every frame counts the blob requests it sees, before
+// the detector can hide them.
 const STUB = `
   window.__reports = [];
   window.__blob = [];
   window.__sawPull = 0;
+  window.__relayed = 0;
   window.addEventListener("message", (e) => { if (e.data && (e.data.pull || e.data.record || e.data.recordStop)) window.__sawPull++; }, true);
-  window.__TAURI_INTERNALS__ = {
+  if (window !== window.top) {
+    const Channel = window.MessageChannel;
+    window.MessageChannel = function () { window.__relayed++; return new Channel(); };
+  } else window.__TAURI_INTERNALS__ = {
     invoke: (cmd, args, options) => {
       if (cmd === "report_media") window.__reports.push(args.report);
       if (cmd === "blob_chunk") {
@@ -236,21 +241,22 @@ try {
   const blobPick = r.find((x) => x.kind === "picked" && x.isBlob);
   check(!!blobPick && blobPick.blobUrl === blobUrl && blobPick.mime === "blob", "picking a video that plays a whole Blob carries its blob: URL");
 
+  check(await blobFrame.evaluate(() => !window.__TAURI_INTERNALS__), "the iframe has no IPC of its own, as in the app");
   await page.evaluate((u) => window.__tdlPull("tok-1", u), blobUrl);
   await page.evaluate(() => window.__tdlPull("tok-2", "blob:http://localhost:1/not-made-here"));
-  await blobFrame.waitForFunction(() => window.__blob.some((x) => x.cmd === "blob_done"), { timeout: 10_000 }).catch(() => {});
-  const sent = await blobFrame.evaluate(() => window.__blob);
+  await page.waitForFunction(() => window.__blob.some((x) => x.cmd === "blob_done"), { timeout: 10_000 }).catch(() => {});
+  const sent = await page.evaluate(() => window.__blob);
   const chunks = sent.filter((x) => x.cmd === "blob_chunk");
   const done = sent.find((x) => x.cmd === "blob_done");
   check(
     chunks.length === 2 && chunks[0].offset === 0 && chunks[1].offset === chunks[0].len && chunks[0].total === BLOB_SIZE && chunks[1].total === null,
-    "the frame that made the blob sends it in order, with the size first",
+    "the frame that made the blob sends it through the top frame, in order, with the size first",
   );
   check(chunks.every((c) => c.token === "tok-1") && chunks[0].head.slice(4, 8).join() === "102,116,121,112", "chunks carry the token and the file's own bytes");
   check(!!done && done.size === BLOB_SIZE && done.error === null && chunks.reduce((n, c) => n + c.len, 0) === BLOB_SIZE, "then says it is done, with the full size");
-  const topSent = await page.evaluate(() => window.__blob.length);
-  const embedSent = await embedFrame.evaluate(() => window.__blob.length);
-  check(topSent === 0 && embedSent === 0, "frames that did not make the blob send nothing");
+  const blobRelays = await blobFrame.evaluate(() => window.__relayed);
+  const embedRelays = await embedFrame.evaluate(() => window.__relayed);
+  check(blobRelays === chunks.length + 1 && embedRelays === 0 && !sent.some((x) => x.token === "tok-2"), "frames that did not make the blob send nothing");
   const spySaw = await spyFrame.evaluate(() => window.__sawPull);
   const embedSaw = await embedFrame.evaluate(() => window.__sawPull);
   check(spySaw === 0 && embedSaw >= 1, "the request (and its token) only reaches frames of the blob's own origin");
@@ -265,9 +271,9 @@ try {
   const msPick = r.find((x) => x.kind === "picked" && x.mseUrl);
   check(!!msPick && msPick.mseUrl === msUrl && msPick.mime === "mse", "picking a MediaSource video carries its blob: URL");
 
-  const msSent = () => msFrame.evaluate(() => window.__blob);
+  const msSent = () => page.evaluate(() => window.__blob);
   await page.evaluate((u) => window.__tdlRecord("rec-1", u), msUrl);
-  await msFrame.waitForFunction(() => window.__blob.some((x) => x.token === "rec-1"), { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__blob.some((x) => x.token === "rec-1"), { timeout: 5000 }).catch(() => {});
   let rec = (await msSent()).filter((x) => x.token === "rec-1");
   check(
     rec.length === 1 && rec[0].kind === "init" && rec[0].track === 0 && rec[0].len === WEBM_INIT_LEN && rec[0].head.join() === "26,69,223,163" && /webm/.test(rec[0].mime),
@@ -275,7 +281,7 @@ try {
   );
   await msFrame.evaluate(() => window.__appendMedia());
   await msFrame.evaluate(() => window.__end());
-  await msFrame.waitForFunction(() => window.__blob.some((x) => x.cmd === "mse_end" && x.token === "rec-1"), { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__blob.some((x) => x.cmd === "mse_end" && x.token === "rec-1"), { timeout: 5000 }).catch(() => {});
   rec = (await msSent()).filter((x) => x.token === "rec-1");
   check(rec[1] && rec[1].kind === "media" && rec[1].len === WEBM.length - WEBM_INIT_LEN, "then every buffer the player appends, in order");
   check(rec[2] && rec[2].cmd === "mse_end" && rec[2].reason === "ended" && rec.length === 3, "and ends when the player reaches the end of the stream");
@@ -283,13 +289,13 @@ try {
   await page.evaluate((u) => window.__tdlRecord("rec-2", u), msUrl);
   await new Promise((r) => setTimeout(r, 200));
   await page.evaluate(() => window.__tdlRecordStop("rec-2"));
-  await msFrame.waitForFunction(() => window.__blob.some((x) => x.cmd === "mse_end" && x.token === "rec-2"), { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__blob.some((x) => x.cmd === "mse_end" && x.token === "rec-2"), { timeout: 5000 }).catch(() => {});
   const stopped = (await msSent()).find((x) => x.cmd === "mse_end" && x.token === "rec-2");
   check(!!stopped && stopped.reason === "stopped", "Stop and save ends a recording");
 
   const drmUrl = await msFrame.evaluate(() => window.__drmUrl);
   await page.evaluate((u) => window.__tdlRecord("rec-drm", u), drmUrl);
-  await msFrame.waitForFunction(() => window.__blob.some((x) => x.token === "rec-drm"), { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__blob.some((x) => x.token === "rec-drm"), { timeout: 5000 }).catch(() => {});
   const drm = (await msSent()).filter((x) => x.token === "rec-drm");
   check(drm.length === 1 && drm[0].cmd === "mse_end" && drm[0].reason === "drm", "a player that uses EME (DRM) is refused: no data, only \"drm\"");
   check((await spyFrame.evaluate(() => window.__sawPull)) === 0, "recording requests never reach a frame of another origin");

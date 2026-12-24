@@ -52,6 +52,8 @@ pub struct AppState {
     /// The language the UI is shown in ("en" or "ja"), as the UI resolved it
     /// (it knows the system language). Used for pages the app draws itself.
     pub ui_language: RwLock<String>,
+    /// Local hosts the user opened, which pages may reach (proxy.rs).
+    pub local_access: Arc<crate::proxy::LocalAccess>,
 }
 
 impl AppState {

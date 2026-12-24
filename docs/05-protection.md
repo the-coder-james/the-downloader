@@ -39,6 +39,15 @@ Counters and the last 50 blocked hosts feed the shield in the Browser view and t
 - Before the first download, a small built-in list of well-known ad and pop-under networks is used.
 - No browsing data leaves the machine: lookups happen locally against the downloaded lists.
 
+## This computer and the local network
+
+A page in the built-in browser can't reach this computer or the local network (a router's admin page, a printer, a local server), even with a name that resolves to a local address (DNS rebinding):
+
+- The proxy resolves each name once, refuses local addresses (loopback, private, link-local, carrier-grade NAT, also written as IPv4 inside IPv6), and connects to the address it checked.
+- A local host the user opens themselves (typed, a bookmark, the home page) is allowed for the rest of the session, and pages can then reach that host only.
+- Page reports can't point yt-dlp at a local address either, unless the page itself is local (a media server on the local network).
+- The page shows, in English and Japanese, that pages can't reach this computer or the local network and that typing the address opens it.
+
 ## Honest limits
 
 | Limit | Why | Plan |

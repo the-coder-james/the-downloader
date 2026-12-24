@@ -50,6 +50,10 @@ pub struct DownloadRequest {
     /// "prefer-h264" or "convert-h264": for players that need H.264/AAC.
     #[serde(default)]
     pub compat: Option<String>,
+    /// Cut the part to keep exactly (re-encodes around the cuts) instead of
+    /// at the nearest keyframes, which can leave a short part empty.
+    #[serde(default)]
+    pub exact_cut: bool,
     /// Wait until this time (ms since 1970) before starting.
     #[serde(default)]
     pub start_at: Option<u64>,
@@ -117,6 +121,8 @@ pub struct JobInfo {
     #[serde(default)]
     pub compat: Option<String>,
     #[serde(default)]
+    pub exact_cut: bool,
+    #[serde(default)]
     pub start_at: Option<u64>,
     /// A live stream: recorded until stopped.
     #[serde(default)]
@@ -169,6 +175,7 @@ impl JobInfo {
             trim_start: req.trim_start,
             trim_end: req.trim_end,
             compat: req.compat.clone(),
+            exact_cut: req.exact_cut,
             start_at: req.start_at,
             live: false,
             recording_since: None,
@@ -215,6 +222,7 @@ impl JobInfo {
             trim_start: self.trim_start,
             trim_end: self.trim_end,
             compat: self.compat.clone(),
+            exact_cut: self.exact_cut,
             // A retry starts now.
             start_at: None,
         }
@@ -349,6 +357,16 @@ fn json_text(value: &str) -> Option<String> {
 fn within(dir: &Path, path: &Path) -> bool {
     use std::path::Component;
     path.is_absolute() && path.starts_with(dir) && !path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+pub const EMPTY_PART: &str = "The part kept came out empty. This site may not let part of a file be downloaded on its own: download the whole video instead.";
+
+/// A trimmed download whose file has (almost) nothing in it. Seen with
+/// servers that can't send part of a file (no Range requests): yt-dlp still
+/// ends without an error.
+fn empty_part(j: &JobInfo) -> bool {
+    let trimmed = j.trim_start.is_some() || j.trim_end.is_some();
+    trimmed && j.file_path.as_deref().is_some_and(|p| std::fs::metadata(p).map_or(true, |m| m.len() < 4096))
 }
 
 /// Starts again a scheduled download saved before the app quit.
@@ -767,7 +785,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         }
     };
 
-    let (cookie_args, _cookie_guard) = cookies::args(&app, &settings).await;
+    let (cookie_args, _cookie_guard) = cookies::args(&app, &settings, &[Some(req.url.as_str()), req.referer.as_deref()]).await;
     // The app's own lines from yt-dlp start with this; anything else that
     // looks like one (a title can contain anything) is ignored.
     let marker = format!("TDL{}", uuid::Uuid::new_v4().simple());
@@ -960,7 +978,9 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         j.speed = None;
         j.eta = None;
         j.stage = None;
-        if ok {
+        if ok && empty_part(j) {
+            j.fail(EMPTY_PART);
+        } else if ok {
             j.status = JobStatus::Done;
             j.progress = 100.0;
             j.finished_at = Some(now_ms());
@@ -976,12 +996,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_trimmed_file_is_not_done() {
+        let dir = std::env::temp_dir().join(format!("tdl-trim-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let req: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v", "trimStart": 1.0, "trimEnd": 3.0 })).unwrap();
+        let mut j = JobInfo::new("a", &req, "best");
+        let tiny = dir.join("tiny.mp4");
+        std::fs::write(&tiny, vec![0u8; 262]).unwrap();
+        j.file_path = Some(tiny.to_string_lossy().into_owned());
+        assert!(empty_part(&j), "262 bytes: what yt-dlp leaves when the server can't send part of the file");
+        let real = dir.join("real.mp4");
+        std::fs::write(&real, vec![0u8; 50_000]).unwrap();
+        j.file_path = Some(real.to_string_lossy().into_owned());
+        assert!(!empty_part(&j));
+        let untrimmed = JobInfo { file_path: Some(tiny.to_string_lossy().into_owned()), trim_start: None, trim_end: None, ..j.clone() };
+        assert!(!empty_part(&untrimmed), "only trimmed downloads");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn retry_repeats_every_choice_but_starts_now() {
         let req: DownloadRequest = serde_json::from_value(serde_json::json!({
             "url": "https://site.test/watch/1", "title": "Sunset", "referer": "https://site.test/",
             "formatId": "137", "formatNeedsAudio": true, "quality": "720", "subtitles": ["en", "de"],
             "audioLanguage": "de", "subfolder": "Show", "liveFromStart": true, "engine": "nre",
-            "trimStart": 1.5, "trimEnd": 9.0, "compat": "prefer-h264", "startAt": 1_900_000_000_000u64
+            "trimStart": 1.5, "trimEnd": 9.0, "compat": "prefer-h264", "exactCut": true, "startAt": 1_900_000_000_000u64
         }))
         .unwrap();
         let again = JobInfo::new("a", &req, "720").request();
@@ -995,6 +1034,7 @@ mod tests {
         assert_eq!(again.subfolder.as_deref(), Some("Show"));
         assert_eq!((again.live_from_start, again.engine.as_deref()), (req.live_from_start, Some("nre")));
         assert_eq!((again.trim_start, again.trim_end, again.compat.as_deref()), (Some(1.5), Some(9.0), Some("prefer-h264")));
+        assert!(again.exact_cut);
         assert_eq!(again.start_at, None, "a retry starts now");
         // No title: the job shows the address, and a retry asks yt-dlp again.
         let bare: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v", "title": "  " })).unwrap();

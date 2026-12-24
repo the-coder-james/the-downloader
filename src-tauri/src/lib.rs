@@ -87,7 +87,8 @@ pub fn run() {
             blocker.set_extra_lists(&settings.extra_lists);
             let resolver = Arc::new(doh::Resolver::default());
             resolver.set_provider(&settings.dns_over_https);
-            let proxy_port = tauri::async_runtime::block_on(proxy::start(blocker.clone(), resolver.clone()))?;
+            let local_access = Arc::new(proxy::LocalAccess::default());
+            let proxy_port = tauri::async_runtime::block_on(proxy::start(blocker.clone(), resolver.clone(), local_access.clone()))?;
 
             let saved: HashMap<String, Job> = history::load(&handle)
                 .into_iter()
@@ -107,6 +108,7 @@ pub fn run() {
                 recorders: Default::default(),
                 doh: resolver,
                 safe_browsing: Default::default(),
+                local_access,
                 ui_language: RwLock::new(if settings_language == "ja" { "ja".into() } else { "en".into() }),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });

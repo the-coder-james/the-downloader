@@ -45,6 +45,7 @@ function VideoCard({ result, onQueued }: Props) {
   const [trimFrom, setTrimFrom] = useState("");
   const [trimTo, setTrimTo] = useState("");
   const [compat, setCompat] = useState<"" | "prefer-h264" | "convert-h264">("");
+  const [exactCut, setExactCut] = useState(false);
   const [startAt, setStartAt] = useState("");
   const from = parseTime(trimFrom);
   const to = parseTime(trimTo);
@@ -99,6 +100,7 @@ function VideoCard({ result, onQueued }: Props) {
         trimStart: from,
         trimEnd: to,
         compat: compat || null,
+        exactCut: (from != null || to != null) && exactCut,
         startAt: startMs,
       });
       notify({
@@ -278,7 +280,19 @@ function VideoCard({ result, onQueued }: Props) {
                 {startAt && <button className="link small" onClick={() => setStartAt("")}>{t("Now instead")}</button>}
               </div>
               {startError && <p className="small bad">{startError}</p>}
-              <p className="muted small">{t("Trimming cuts at the nearest keyframes, so the part kept can start a moment early.")}</p>
+              {(trimFrom.trim() || trimTo.trim()) && (
+                <>
+                  <label className="switch small">
+                    <input type="checkbox" checked={exactCut} onChange={(e) => setExactCut(e.target.checked)} />
+                    {t("Cut exactly (slower: re-encodes around the cuts)")}
+                  </label>
+                  {!exactCut && (
+                    <p className="warn-text small">
+                      {t("Without it, the cut is made at the nearest keyframes, so the part kept can start a moment early.")}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>

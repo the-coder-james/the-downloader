@@ -99,6 +99,21 @@ describe("the request", () => {
     await userEvent.type(screen.getByLabelText("From"), "1:30");
     await userEvent.click(downloadButton());
     await vi.waitFor(() => expect(backend.argsOf("start_download")).toHaveLength(1));
-    expect(backend.argsOf("start_download")[0].request).toMatchObject({ quality: "720", formatId: null, liveFromStart: true, trimStart: 90, trimEnd: null });
+    expect(backend.argsOf("start_download")[0].request).toMatchObject({ quality: "720", formatId: null, liveFromStart: true, trimStart: 90, trimEnd: null, exactCut: false });
+  });
+
+  it("offers an exact cut once a part is chosen, and says what the fast cut does", async () => {
+    const backend = fakeBackend({ start_download: job({ id: "n" }) });
+    render(<ProbeCard result={result} />);
+    await userEvent.click(screen.getByRole("button", { name: "More options" }));
+    expect(screen.queryByLabelText(/Cut exactly/)).toBeNull();
+    await userEvent.type(screen.getByLabelText("From"), "0:01");
+    await userEvent.type(screen.getByLabelText("To"), "0:03");
+    expect(screen.getByText(/can start a moment early/)).toBeTruthy();
+    await userEvent.click(screen.getByLabelText(/Cut exactly/));
+    expect(screen.queryByText(/can start a moment early/)).toBeNull();
+    await userEvent.click(downloadButton());
+    await vi.waitFor(() => expect(backend.argsOf("start_download")).toHaveLength(1));
+    expect(backend.argsOf("start_download")[0].request).toMatchObject({ trimStart: 1, trimEnd: 3, exactCut: true });
   });
 });

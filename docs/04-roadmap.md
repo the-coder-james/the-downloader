@@ -158,10 +158,15 @@ A security audit and a QA review, with reports in `docs/reports-audits/` (not in
 | CR-07/08/09/14/24: the UI could overwrite newer job states (stuck "queued"/"receiving"), Clear finished undid updates, start-up lost events, one failed call lost all start-up data | ✅ Fixed: job revisions, merge at start-up, `allSettled` |
 | CR-10: a download scheduled for the past or more than 30 days ahead started at once | ✅ Fixed: refused with a message, in the UI and in Rust |
 | CR-29: cookie files survived a quit or crash | ✅ Fixed: swept at start-up and on quit |
-| Found while checking: a trim shorter than the gap between keyframes gives an empty file marked "done" (yt-dlp cuts at keyframes) | ⏳ To decide: cut exactly (`--force-keyframes-at-cuts`, re-encodes, slower) or warn |
+| Found while checking: a trimmed download came out empty (262 bytes) yet showed "done" | ✅ The cause was the test server, which can't send part of a file (no Range requests), not keyframes: with a server that can, the fast cut keeps the part. A trimmed file that comes out empty is now an error saying so, and "Cut exactly" (`--force-keyframes-at-cuts`, re-encodes around the cuts) is offered for precise cuts |
 | Batch 2: UI tests | ✅ Vitest 5.1 with jsdom and Testing Library (dev dependencies only, `npm audit` clean), 43 tests (QA plan T-20 to T-26), in CI. Rust: T-01 to T-04, T-07, T-08, T-09 (in part), T-12. Fixed on the way: "Clear finished" now clears only what was finished at the click (CR-08), `parseTime` refuses minutes or seconds over 59 (CR-22), lookups of Object's own names in translations (CR-21) |
 | Rust tests still open from the QA plan | ⏳ T-05/T-06 (history load), T-10/T-11 (the job state machine, needs a small extraction), T-13 (download slots), T-15 (tabs) |
-| Batch 3: SEC-02 (local network through the proxy), SEC-03 (GPG check of yt-dlp updates), SEC-06 (cookies per site), SEC-12 (CI hardening), SEC-16 (save/record from cross-origin iframes), the remaining Lows | ⏳ Need decisions |
+| SEC-02: pages could reach this computer and the local network through the proxy (DNS rebinding) | ✅ Fixed: names are resolved once and local addresses refused unless the user opened that host (typed, bookmark, home page); page reports can't point yt-dlp at local addresses from a non-local page |
+| SEC-03: yt-dlp updates trusted a checksum list from the same release | ✅ Fixed: the list must carry a valid signature from yt-dlp's key (fingerprint `AC0CBBE6848D6A873464AF4E57CF65933B5A7581`, kept in the app); checked against the live release |
+| SEC-06: every yt-dlp run got every site's cookies from the built-in browser | ✅ Fixed: only the cookies of the address's and the referer's sites (registrable domain) |
+| SEC-12: CI actions on tags, broad release permissions, signing secrets visible to later steps, no audit | ✅ Fixed: actions pinned to commits, `persist-credentials: false`, read-only by default, secrets only in the signing step, `npm audit` and `cargo audit` in CI |
+| SEC-16: saving or recording from a cross-origin player could not work in the app (iframes have no IPC) | ✅ Fixed: the iframe relays its save and record calls through the top frame (only those four commands; Rust checks each). Real-app check: a blob from a player on another origin was saved, all 95,702 bytes |
+| The remaining Lows (SEC-05, SEC-08, SEC-10, SEC-13, SEC-15, SEC-17) | ⏳ Later |
 
 ## Risks
 

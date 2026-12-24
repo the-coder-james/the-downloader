@@ -85,7 +85,9 @@ enum Archive {
 enum Checksum {
     /// A file of `<sha256>  <name>` lines in the same release folder as the
     /// asset; take the line for `name`.
-    List { file: &'static str, name: String },
+    /// With `sig`, the list must carry a valid signature from the tool's
+    /// signing key (a file next to it), checked before any line is read.
+    List { file: &'static str, name: String, sig: Option<&'static str> },
     /// A file next to the asset, named like it plus this suffix.
     Sidecar(&'static str),
     /// Already known: the digest GitHub's API gives for the release file.
@@ -144,7 +146,7 @@ fn assets_for(tool: Tool, os: &str, arch: &str) -> Result<Vec<Asset>, String> {
             Ok(vec![Asset {
                 url: format!("{YTDLP}/{file}"),
                 archive: Archive::Raw,
-                checksum: Checksum::List { file: "SHA2-256SUMS", name: file.into() },
+                checksum: Checksum::List { file: "SHA2-256SUMS", name: file.into(), sig: Some("SHA2-256SUMS.sig") },
                 files: vec!["yt-dlp"],
             }])
         }
@@ -174,7 +176,7 @@ fn assets_for(tool: Tool, os: &str, arch: &str) -> Result<Vec<Asset>, String> {
                 Ok(vec![Asset {
                     url: format!("{FFMPEG_BUILDS}/{file}"),
                     archive,
-                    checksum: Checksum::List { file: "checksums.sha256", name: file.into() },
+                    checksum: Checksum::List { file: "checksums.sha256", name: file.into(), sig: None },
                     files: vec!["ffmpeg", "ffprobe"],
                 }])
             }
@@ -423,6 +425,40 @@ async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, Strin
         .map_err(|e| e.to_string())
 }
 
+async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let bytes = client
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Could not reach {}: {e}", host(url)))?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(bytes.to_vec())
+}
+
+/// yt-dlp's release signing key, from its repository (public.key), and its
+/// fingerprint as gpg shows it. Kept in the app, so a release changed by
+/// someone without yt-dlp's private key is refused even if its checksum list
+/// was changed to match.
+const YTDLP_SIGNING_KEY: &str = include_str!("keys/yt-dlp-signing-key.asc");
+const YTDLP_KEY_FINGERPRINT: &str = "AC0CBBE6848D6A873464AF4E57CF65933B5A7581";
+
+/// Checks yt-dlp's checksum list against its detached signature.
+fn verify_ytdlp_signature(list: &[u8], signature: &[u8]) -> Result<(), String> {
+    use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
+    use pgp::types::KeyDetails;
+    const REFUSED: &str = "The yt-dlp release is not signed with yt-dlp's key, so it was not installed";
+    let (key, _) = SignedPublicKey::from_string(YTDLP_SIGNING_KEY).map_err(|e| format!("yt-dlp's signing key can't be read: {e}"))?;
+    let fingerprint: String = key.fingerprint().as_bytes().iter().map(|b| format!("{b:02X}")).collect();
+    if fingerprint != YTDLP_KEY_FINGERPRINT {
+        return Err("yt-dlp's signing key in the app is not the expected one".into());
+    }
+    let sig = DetachedSignature::from_bytes(signature).map_err(|_| REFUSED.to_string())?;
+    sig.verify(&key, list).map_err(|_| REFUSED.to_string())
+}
+
 fn host(url: &str) -> String {
     url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()
 }
@@ -432,9 +468,18 @@ async fn expected_sha(client: &reqwest::Client, checksum: &Checksum, asset_url: 
     if let Checksum::Known(sha) = checksum {
         return Ok(sha.clone());
     }
-    let text = fetch_text(client, &checksum.url(asset_url)).await?;
+    let list_url = checksum.url(asset_url);
+    let text = fetch_text(client, &list_url).await?;
     match checksum {
-        Checksum::List { name, .. } => {
+        Checksum::List { name, sig, .. } => {
+            if let Some(sig) = sig {
+                let sig_url = match list_url.rsplit_once('/') {
+                    Some((folder, _)) => format!("{folder}/{sig}"),
+                    None => sig.to_string(),
+                };
+                let signature = fetch_bytes(client, &sig_url).await?;
+                verify_ytdlp_signature(text.as_bytes(), &signature)?;
+            }
             parse_checksum_list(&text, name).ok_or_else(|| format!("No published checksum for {name}"))
         }
         Checksum::Sidecar(_) => {
@@ -773,6 +818,31 @@ pub fn remove(app: &AppHandle, tool: Tool) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "uses the network"]
+    async fn real_ytdlp_release_is_signed() {
+        let asset = &assets_for(Tool::YtDlp, "macos", "aarch64").unwrap()[0];
+        let pinned = resolve(&asset.url).await.unwrap();
+        let client = reqwest::Client::builder().user_agent("TheDownloader-test").build().unwrap();
+        let sha = expected_sha(&client, &asset.checksum, &pinned).await.unwrap();
+        assert_eq!(sha.len(), 64, "{pinned}");
+    }
+
+    #[test]
+    fn checks_ytdlp_signatures() {
+        // A real release's checksum list and signature (yt-dlp 2026.12.12).
+        let list = include_bytes!("keys/testdata/SHA2-256SUMS");
+        let sig = include_bytes!("keys/testdata/SHA2-256SUMS.sig");
+        assert_eq!(verify_ytdlp_signature(list, sig), Ok(()));
+        // One changed checksum, or no real signature, is refused.
+        let mut changed = list.to_vec();
+        let at = changed.iter().position(|b| b.is_ascii_hexdigit()).unwrap();
+        changed[at] = if changed[at] == b'0' { b'1' } else { b'0' };
+        assert!(verify_ytdlp_signature(&changed, sig).is_err());
+        assert!(verify_ytdlp_signature(list, b"not a signature").is_err());
+        assert!(verify_ytdlp_signature(list, &[]).is_err());
+    }
+
     const H: &str = "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1";
 
     #[test]
@@ -787,7 +857,7 @@ mod tests {
 
     #[test]
     fn checksum_lives_next_to_the_pinned_asset() {
-        let list = Checksum::List { file: "SHA2-256SUMS", name: "yt-dlp_macos".into() };
+        let list = Checksum::List { file: "SHA2-256SUMS", name: "yt-dlp_macos".into(), sig: None };
         assert_eq!(
             list.url("https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos"),
             "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/SHA2-256SUMS"

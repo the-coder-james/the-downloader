@@ -6,8 +6,16 @@
 //! * Plain HTTP arrives with the full URL, which the blocker checks in full.
 //!
 //! It listens on 127.0.0.1 only, on a random port.
+//!
+//! Pages can't use it to reach this computer or the local network (routers,
+//! printers, local servers): a name is resolved once, and addresses on this
+//! computer or the local network are refused unless the user opened that
+//! host themselves. The connection goes to the address that was checked, so
+//! a name that changes its answer afterwards (DNS rebinding) gets nothing.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,8 +29,85 @@ const MAX_HEAD: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const BLOCKED: &[u8] =
     b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 30\r\nConnection: close\r\n\r\nBlocked by The Downloader shield";
+/// Shown in the page when it tries to reach this computer or the local
+/// network (both languages: the proxy doesn't know which one the UI shows).
+const LOCAL_BLOCKED_TEXT: &str = "Pages can't reach this computer or the local network. Type the address to open it yourself.\n\nページからこのコンピュータやローカルネットワークにはアクセスできません。開くにはアドレスを自分で入力してください。";
 
-pub async fn start(blocker: Arc<Blocker>, resolver: Arc<Resolver>) -> std::io::Result<u16> {
+fn local_blocked() -> Vec<u8> {
+    format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{LOCAL_BLOCKED_TEXT}",
+        LOCAL_BLOCKED_TEXT.len()
+    )
+    .into_bytes()
+}
+
+/// Hosts on this computer or the local network that the user opened
+/// themselves (typed, a bookmark, the home page). Pages can reach only these.
+#[derive(Default)]
+pub struct LocalAccess {
+    hosts: Mutex<HashSet<String>>,
+}
+
+impl LocalAccess {
+    pub fn allow(&self, host: &str) {
+        let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        if !host.is_empty() {
+            self.hosts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(host);
+        }
+    }
+
+    pub fn allowed(&self, host: &str) -> bool {
+        let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        self.hosts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&host)
+    }
+}
+
+/// An address on this computer or the local network: loopback, private,
+/// link-local, carrier-grade NAT, unspecified, multicast and broadcast, also
+/// written as IPv4 inside IPv6.
+pub fn is_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_local(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Whether a URL's host is written as a local address or a local name
+/// (`localhost`, `*.localhost`, `*.local`). Names that only resolve to a
+/// local address are caught by the proxy, which resolves them.
+pub fn names_local_host(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => is_local(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => is_local(IpAddr::V6(ip)),
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local")
+        }
+        None => false,
+    }
+}
+
+pub async fn start(blocker: Arc<Blocker>, resolver: Arc<Resolver>, local: Arc<LocalAccess>) -> std::io::Result<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     tauri::async_runtime::spawn(async move {
@@ -30,8 +115,9 @@ pub async fn start(blocker: Arc<Blocker>, resolver: Arc<Resolver>) -> std::io::R
             let Ok((socket, _)) = listener.accept().await else { continue };
             let blocker = blocker.clone();
             let resolver = resolver.clone();
+            let local = local.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = handle(socket, blocker, resolver).await;
+                let _ = handle(socket, blocker, resolver, local).await;
             });
         }
     });
@@ -57,16 +143,24 @@ fn split_authority(authority: &str, default_port: u16) -> Option<(String, u16)> 
 
 /// Connects to `host:port`. With DNS-over-HTTPS on, the name is looked up
 /// through the provider (no plain DNS); otherwise the system resolves it.
-async fn connect(host: &str, port: u16, resolver: &Resolver) -> std::io::Result<TcpStream> {
+/// Local addresses are refused (PermissionDenied) unless the user opened
+/// this host; the connection goes to the addresses checked here.
+async fn connect(host: &str, port: u16, resolver: &Resolver, local: &LocalAccess) -> std::io::Result<TcpStream> {
     let attempt = async {
-        let local = host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok();
-        if resolver.active().is_none() || local {
-            return TcpStream::connect((host, port)).await;
+        let mut ips: Vec<IpAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
+            vec![ip]
+        } else if resolver.active().is_some() && !host.eq_ignore_ascii_case("localhost") {
+            resolver.lookup(host).await.map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e))?
+        } else {
+            tokio::net::lookup_host((host, port)).await?.map(|a: SocketAddr| a.ip()).collect()
+        };
+        if !local.allowed(host) {
+            let before = ips.len();
+            ips.retain(|ip| !is_local(*ip));
+            if before > 0 && ips.is_empty() {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "a local address"));
+            }
         }
-        let ips = resolver
-            .lookup(host)
-            .await
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e))?;
         let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, "no address");
         for ip in ips {
             match TcpStream::connect((ip, port)).await {
@@ -82,7 +176,16 @@ async fn connect(host: &str, port: u16, resolver: &Resolver) -> std::io::Result<
     }
 }
 
-async fn handle(mut client: TcpStream, blocker: Arc<Blocker>, resolver: Arc<Resolver>) -> std::io::Result<()> {
+/// The answer when the upstream can't be reached (or may not be).
+fn refusal(e: &std::io::Error) -> Vec<u8> {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        local_blocked()
+    } else {
+        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+    }
+}
+
+async fn handle(mut client: TcpStream, blocker: Arc<Blocker>, resolver: Arc<Resolver>, local: Arc<LocalAccess>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -116,10 +219,10 @@ async fn handle(mut client: TcpStream, blocker: Arc<Blocker>, resolver: Arc<Reso
             client.write_all(BLOCKED).await?;
             return Ok(());
         }
-        let mut upstream = match connect(&host, port, &resolver).await {
+        let mut upstream = match connect(&host, port, &resolver, &local).await {
             Ok(s) => s,
-            Err(_) => {
-                client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            Err(e) => {
+                client.write_all(&refusal(&e)).await?;
                 return Ok(());
             }
         };
@@ -142,10 +245,10 @@ async fn handle(mut client: TcpStream, blocker: Arc<Blocker>, resolver: Arc<Reso
         client.write_all(BLOCKED).await?;
         return Ok(());
     }
-    let mut upstream = match connect(&host, port, &resolver).await {
+    let mut upstream = match connect(&host, port, &resolver, &local).await {
         Ok(s) => s,
-        Err(_) => {
-            client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+        Err(e) => {
+            client.write_all(&refusal(&e)).await?;
             return Ok(());
         }
     };
@@ -183,6 +286,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn knows_local_addresses() {
+        for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "255.255.255.255", "224.0.0.1", "::1", "::", "fc00::1", "fd12::1", "fe80::1", "::ffff:192.168.1.1"] {
+            assert!(is_local(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(!is_local(ip.parse().unwrap()), "{ip}");
+        }
+        let named = |u: &str| names_local_host(&url::Url::parse(u).unwrap());
+        assert!(named("http://localhost:8080/") && named("http://router.local/") && named("http://app.localhost/") && named("http://[::1]/"));
+        assert!(named("http://192.168.0.1/admin"));
+        assert!(!named("https://example.com/") && !named("https://8.8.8.8/") && !named("https://localhost.example.com/"));
+    }
+
+    #[tokio::test]
+    async fn pages_reach_local_hosts_only_when_the_user_opened_them() {
+        let blocker = Arc::new(crate::blocker::blocker_with("", ""));
+        let local = Arc::new(LocalAccess::default());
+        let port = start(blocker, Arc::new(Resolver::default()), local.clone()).await.unwrap();
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = upstream.accept().await {
+                let _ = s.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await;
+            }
+        });
+        let ask = |target: String| async move {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            c.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes()).await.unwrap();
+            read_head(&mut c).await
+        };
+        // A name that resolves to this computer (as in DNS rebinding) and a literal address.
+        for target in [format!("localhost:{up_port}"), format!("127.0.0.1:{up_port}")] {
+            let head = ask(target.clone()).await;
+            assert!(head.starts_with("HTTP/1.1 403"), "{target}: {head}");
+        }
+        let mut c = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        c.write_all(format!("GET http://127.0.0.1:{up_port}/admin HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+        assert!(read_head(&mut c).await.starts_with("HTTP/1.1 403"), "plain HTTP too");
+        // Once the user opens it, it works.
+        local.allow("localhost");
+        assert!(ask(format!("localhost:{up_port}")).await.starts_with("HTTP/1.1 200"));
+        assert!(ask(format!("127.0.0.1:{up_port}")).await.starts_with("HTTP/1.1 403"), "only the host that was opened");
+    }
+
+    #[test]
     fn splits_authorities() {
         assert_eq!(split_authority("example.com:443", 443), Some(("example.com".into(), 443)));
         assert_eq!(split_authority("example.com", 443), Some(("example.com".into(), 443)));
@@ -211,7 +359,9 @@ mod tests {
     #[tokio::test]
     async fn tunnels_allowed_hosts_and_refuses_blocked_ones() {
         let blocker = Arc::new(crate::blocker::blocker_with("||ads.test^", "||evil.test^"));
-        let port = start(blocker.clone(), Arc::new(Resolver::default())).await.unwrap();
+        let local = Arc::new(LocalAccess::default());
+        local.allow("127.0.0.1");
+        let port = start(blocker.clone(), Arc::new(Resolver::default()), local).await.unwrap();
 
         // A local "site" that echoes five bytes.
         let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

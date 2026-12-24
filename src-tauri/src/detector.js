@@ -52,10 +52,34 @@
     return ja ? '\u2B07  \u3053\u306E\u52D5\u753B\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9' : '\u2B07  Download this video';
   }
 
-  function invoke(cmd, args) {
+  // Commands a frame without IPC may ask the top frame to make for it: the
+  // app gives IPC to the top frame only, but a video saved or recorded from
+  // a cross-origin player lives in its iframe. Rust checks every one of them
+  // (transfer token, tab, order and size), so relaying adds no power.
+  var RELAYED = { blob_chunk: 1, blob_done: 1, mse_chunk: 1, mse_end: 1 };
+
+  function call(cmd, payload, options) {
     var t = window.__TAURI_INTERNALS__;
-    if (!t || typeof t.invoke !== 'function') return Promise.reject(new Error('no ipc'));
-    return t.invoke(cmd, args);
+    if (t && typeof t.invoke === 'function') return t.invoke(cmd, payload, options);
+    if (isTop || !RELAYED[cmd]) return Promise.reject(new Error('no ipc'));
+    return new Promise(function (resolve, reject) {
+      var channel = new MessageChannel();
+      channel.port1.onmessage = function (e) {
+        channel.port1.close();
+        if (e.data && e.data.ok) resolve(e.data.value);
+        else reject(new Error((e.data && e.data.error) || 'failed'));
+      };
+      var ipc = { cmd: cmd, payload: payload, headers: (options && options.headers) || null };
+      try {
+        window.top.postMessage({ __tdl: TOKEN, ipc: ipc }, '*', [channel.port2]);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  function invoke(cmd, args) {
+    return call(cmd, args);
   }
 
   function send(msg) {
@@ -76,7 +100,23 @@
       'message',
       function (e) {
         var d = e.data;
-        if (!d || d.__tdl !== TOKEN || typeof d.msg !== 'object') return;
+        if (!d || d.__tdl !== TOKEN) return;
+        if (d.ipc && typeof d.ipc === 'object' && RELAYED[d.ipc.cmd] && e.ports && e.ports[0]) {
+          // A subframe's save or recording: make the call, answer on its port.
+          e.stopImmediatePropagation();
+          var port = e.ports[0];
+          var options = d.ipc.headers ? { headers: d.ipc.headers } : undefined;
+          call(d.ipc.cmd, d.ipc.payload, options).then(
+            function (value) {
+              port.postMessage({ ok: true, value: value === undefined ? null : value });
+            },
+            function (err) {
+              port.postMessage({ ok: false, error: String((err && err.message) || err).slice(0, 200) });
+            }
+          );
+          return;
+        }
+        if (typeof d.msg !== 'object') return;
         e.stopImmediatePropagation();
         invoke('report_media', { report: d.msg }).catch(function () {});
       },
@@ -196,8 +236,6 @@
   var CHUNK = 4 * 1024 * 1024;
   function pullBlob(token, url) {
     if (typeof token !== 'string' || blobKinds.get(url) !== 'blob') return; // not made in this frame
-    var t = window.__TAURI_INTERNALS__;
-    if (!t || typeof t.invoke !== 'function') return;
     var ref = blobRefs.get(url);
     var held = ref ? ref.deref() : null;
     // The page may have revoked the URL; the Blob itself still works.
@@ -219,7 +257,7 @@
             .then(function (buf) {
               var headers = { 'Tdl-Token': token, 'Tdl-Offset': String(off) };
               if (off === 0) headers['Tdl-Total'] = String(size);
-              return t.invoke('blob_chunk', buf, { headers: headers });
+              return call('blob_chunk', buf, { headers: headers });
             })
             .then(function () {
               off = end;
@@ -341,14 +379,14 @@
   function sendChunk(token, info, kind, bytes) {
     var headers = { 'Tdl-Token': token, 'Tdl-Track': String(info.index), 'Tdl-Kind': kind };
     if (kind === 'init') headers['Tdl-Mime'] = info.mime;
-    return window.__TAURI_INTERNALS__.invoke('mse_chunk', bytes, { headers: headers });
+    return call('mse_chunk', bytes, { headers: headers });
   }
 
   function startRecording(token, url) {
     if (typeof token !== 'string' || blobKinds.get(url) !== 'mse') return; // not made in this frame
     var ref = msByUrl.get(url);
     var ms = ref ? ref.deref() : null;
-    if (!ms || !window.__TAURI_INTERNALS__) return;
+    if (!ms) return;
     var el = elementFor(url);
     if (el && el.mediaKeys) {
       // EME: the stream is encrypted. Never recorded.

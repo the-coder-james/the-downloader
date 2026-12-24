@@ -195,6 +195,8 @@ export interface JobInfo {
 
 export interface DownloadRequest {
   url: string;
+  /** Cut the part to keep exactly (slower) instead of at keyframes. */
+  exactCut?: boolean;
   title?: string | null;
   thumbnail?: string | null;
   referer?: string | null;
