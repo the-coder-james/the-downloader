@@ -339,3 +339,84 @@ export async function runListsScenario() {
     step("settings restored; done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=doh TDL_DEV_OPEN=https://example.com/: switches
+ * DNS-over-HTTPS on (Cloudflare), loads the page, then switches it off.
+ */
+export async function runDohScenario(pageUrl: string) {
+  const step = (s: string) => debugLog(`doh: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const tab = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active);
+  try {
+    await api.saveSettings({ ...before, dnsOverHttps: "cloudflare" });
+    await useApp.getState().openBrowser(pageUrl);
+    for (let t = 0; t < 60 && !tab()?.title; t++) await wait(250);
+    step(`with Cloudflare: ${tab()?.url} "${tab()?.title}"`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}
+
+/**
+ * TDL_DEV_SCENARIO=scriptlets, with TDL_DEV_RULES='127.0.0.1##+js(set-constant, tdlFlag, true)'
+ * and TDL_DEV_OPEN=<a local page whose head script writes "flag:<window.tdlFlag>"
+ * in its title and fetches a .m3u8>: the scriptlet runs before the page's own
+ * scripts, the media detector still works, and switching off removes it.
+ */
+export async function runScriptletScenario(pageUrl: string) {
+  const step = (s: string) => debugLog(`scriptlets: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const tab = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active);
+  const until = async (ok: () => boolean | Promise<boolean>, ms: number) => {
+    for (let t = 0; t < ms; t += 250) {
+      if (await ok()) return true;
+      await wait(250);
+    }
+    return false;
+  };
+  try {
+    await api.saveSettings({ ...before, scriptlets: true });
+    await until(async () => !/setting up|^off/.test((await api.blockerStatus()).scriptlets), 120_000);
+    step(`status: ${(await api.blockerStatus()).scriptlets}`);
+    await useApp.getState().openBrowser(pageUrl);
+    await until(() => (tab()?.title ?? "").startsWith("flag:"), 15_000);
+    await wait(1000);
+    const found = useApp.getState().detected.filter((d) => d.pageUrl.startsWith(pageUrl)).length;
+    step(`on: title "${tab()?.title}", media found by the detector: ${found}`);
+    await api.browserNavigate(pageUrl + "?second");
+    await wait(500);
+    await until(() => (tab()?.title ?? "").startsWith("flag:"), 15_000);
+    step(`on, next page in the same tab: title "${tab()?.title}"`);
+    await api.saveSettings({ ...before, scriptlets: false });
+    await api.browserNavigate(pageUrl + "?again");
+    await wait(500);
+    await until(() => (tab()?.title ?? "").startsWith("flag:"), 15_000);
+    step(`off: title "${tab()?.title}"`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}
+
+/** TDL_DEV_SCENARIO=safebrowsing: a made-up key is refused and nothing is saved. */
+export async function runSafeBrowsingScenario() {
+  const step = (s: string) => debugLog(`safebrowsing: ${s}`);
+  try {
+    step(`before: ${JSON.stringify(await api.safeBrowsingStatus())}`);
+    try {
+      await api.safeBrowsingSetKey("AIzaSyD-not-a-real-key-0000000000000000");
+      step("UNEXPECTED: a made-up key was accepted");
+    } catch (e) {
+      step(`refused: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    step(`after: ${JSON.stringify(await api.safeBrowsingStatus())}`);
+  } finally {
+    step("done");
+  }
+}

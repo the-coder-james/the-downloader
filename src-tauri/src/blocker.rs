@@ -250,6 +250,8 @@ pub struct BlockerStatus {
     /// Rules the web engine applies to full addresses (macOS); None where
     /// only host-level blocking exists.
     pub full_url_rules: Option<u64>,
+    /// "off", "setting up", "ready (N scriptlets)" or "error: ...".
+    pub scriptlets: String,
 }
 
 pub struct Blocker {
@@ -261,6 +263,12 @@ pub struct Blocker {
     allowlist: RwLock<Vec<String>>,
     /// Optional lists switched on in Settings.
     extra: RwLock<Vec<String>>,
+    /// Scriptlet resources (scriptlets.rs), and whether to inject them.
+    scriptlet_resources: RwLock<Option<Vec<adblock::resources::Resource>>>,
+    scriptlets_on: AtomicBool,
+    scriptlets_state: RwLock<String>,
+    /// One engine rebuild at a time, so a slow one can't overwrite a newer one.
+    build_lock: Mutex<()>,
     /// Host of the page in the active tab, for first/third-party matching.
     page_host: RwLock<String>,
     /// Hosts of every open tab: never ad-blocked, since the user opened them.
@@ -294,6 +302,10 @@ impl Blocker {
             malware_enabled: AtomicBool::new(malware),
             allowlist: RwLock::new(allowlist),
             extra: RwLock::new(Vec::new()),
+            scriptlet_resources: RwLock::new(None),
+            scriptlets_on: AtomicBool::new(false),
+            scriptlets_state: RwLock::new("off".into()),
+            build_lock: Mutex::new(()),
             page_host: RwLock::new(String::new()),
             open_hosts: RwLock::new(Vec::new()),
             blocked_ads: AtomicU64::new(0),
@@ -500,12 +512,59 @@ impl Blocker {
                 return (None, 0);
             }
         }
-        (Some(Engine::new_with_filter_set(set)), lists)
+        // Debug builds only: extra rules for scripted tests.
+        if cfg!(debug_assertions) && category == Category::Ads {
+            if let Ok(rules) = std::env::var("TDL_DEV_RULES") {
+                set.add_filter_list(rules.replace("\\n", "\n"), ParseOptions::default());
+            }
+        }
+        let mut engine = Engine::new_with_filter_set(set);
+        if category == Category::Ads {
+            if let Some(res) = self.scriptlet_resources.read().unwrap().clone() {
+                engine.use_resources(res);
+            }
+        }
+        (Some(engine), lists)
+    }
+
+    /// Hands the scriptlet resources to the ad engine (rebuilds it).
+    pub fn set_scriptlet_resources(&self, resources: Vec<adblock::resources::Resource>) {
+        let n = resources.iter().filter(|r| !r.name.ends_with(".fn")).count();
+        let _guard = self.build_lock.lock().unwrap();
+        *self.scriptlet_resources.write().unwrap() = Some(resources);
+        let (ads, _) = self.build(Category::Ads);
+        *self.ads.write().unwrap() = ads.map(Arc::new);
+        *self.scriptlets_state.write().unwrap() = format!("ready ({n} scriptlets)");
+        self.bump();
+    }
+
+    pub fn set_scriptlets_on(&self, on: bool) {
+        self.scriptlets_on.store(on, Ordering::Relaxed);
+        if !on {
+            *self.scriptlets_state.write().unwrap() = "off".into();
+        }
+        self.bump();
+    }
+
+    pub fn set_scriptlets_state(&self, state: &str) {
+        *self.scriptlets_state.write().unwrap() = state.into();
+        self.bump();
+    }
+
+    /// The scriptlets to run on a page (empty: none), when switched on and ads
+    /// are blocked there.
+    pub fn scriptlet_js(&self, url: &str) -> String {
+        if !self.scriptlets_on.load(Ordering::Relaxed) || !self.ads_wanted_on(url) || self.scriptlet_resources.read().unwrap().is_none() {
+            return String::new();
+        }
+        let Some(engine) = self.ads.read().unwrap().clone() else { return String::new() };
+        engine.url_cosmetic_resources(url).injected_script
     }
 
     /// (Re)builds both engines from the list files on disk. Slow: run it off
     /// the main thread.
     pub fn load(&self) {
+        let _guard = self.build_lock.lock().unwrap();
         let (ads, _) = self.build(Category::Ads);
         *self.ads.write().unwrap() = ads.map(Arc::new);
         let (malware, _) = self.build(Category::Malware);
@@ -602,6 +661,7 @@ impl Blocker {
             updating: self.updating.load(Ordering::Relaxed),
             ready: self.ads.read().unwrap().is_some(),
             full_url_rules: crate::cblock::rules_in_use(),
+            scriptlets: self.scriptlets_state.read().unwrap().clone(),
             lists,
             recent: self.recent.lock().unwrap().iter().rev().cloned().collect(),
         }

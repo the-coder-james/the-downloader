@@ -44,6 +44,13 @@ pub struct Settings {
     pub embed_subtitles: bool,
     /// Optional filter lists switched on (ids from blocker::LISTS).
     pub extra_lists: Vec<String>,
+    /// "off" or a DNS-over-HTTPS provider for the built-in browser (doh.rs).
+    pub dns_over_https: String,
+    /// Check page addresses with Google Safe Browsing (needs the user's API
+    /// key, kept in the system's credential store, not here).
+    pub safe_browsing: bool,
+    /// Run uBlock-style scriptlets from the ad lists (scriptlets.rs).
+    pub scriptlets: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +77,9 @@ impl Default for Settings {
             watch_clipboard: false,
             embed_subtitles: true,
             extra_lists: Vec::new(),
+            dns_over_https: "off".into(),
+            safe_browsing: false,
+            scriptlets: false,
         }
     }
 }
@@ -94,6 +104,9 @@ impl Settings {
             self.browser_mode = d.browser_mode;
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
+        if self.dns_over_https != "off" && !crate::doh::provider_ids().contains(&self.dns_over_https.as_str()) {
+            self.dns_over_https = "off".into();
+        }
         let optional = crate::blocker::optional_ids();
         self.extra_lists.retain(|id| optional.contains(&id.as_str()));
         self.extra_lists.sort();

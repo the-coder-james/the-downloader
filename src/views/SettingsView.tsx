@@ -5,6 +5,7 @@ import { api, errorText, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useApp } from "../store";
 import { DiagnosticsSettings, ToolsSettings } from "../components/ToolsSettings";
+import { SafeBrowsingSettings } from "../components/SafeBrowsingSettings";
 
 export function SettingsView() {
   const saved = useApp((s) => s.settings);
@@ -228,6 +229,40 @@ export function SettingsView() {
             <input id="bp" type="checkbox" checked={draft.blockPopups} onChange={(e) => set("blockPopups", e.target.checked)} />
             Block pop-up windows (you can still open one from the notice)
           </label>
+        </div>
+        <div className="setting">
+          <label htmlFor="scr">Anti-adblock fixes</label>
+          <div>
+            <label className="switch">
+              <input id="scr" type="checkbox" checked={draft.scriptlets} onChange={(e) => set("scriptlets", e.target.checked)} />
+              Run uBlock-style scriptlets from the lists (macOS)
+            </label>
+            {blocker && draft.scriptlets && blocker.scriptlets !== "off" && (
+              <p className={`small ${blocker.scriptlets.startsWith("error") ? "bad" : "muted"}`}>Status: {blocker.scriptlets}</p>
+            )}
+            <p className="muted small">
+              Small scripts that defuse "please disable your ad blocker" walls, from rules in the lists (mostly "uBlock
+              filters" under More lists). They come from uBlock Origin {"1.78.2"}: downloaded once, each file checked against
+              a checksum built into the app, and converted with Deno (Settings → Tools). Off where ads are allowed.
+            </p>
+          </div>
+        </div>
+        <SafeBrowsingSettings draft={draft} set={set} />
+        <div className="setting">
+          <label htmlFor="doh">Private DNS</label>
+          <div>
+            <select id="doh" value={draft.dnsOverHttps} onChange={(e) => set("dnsOverHttps", e.target.value as Settings["dnsOverHttps"])}>
+              <option value="off">Off (use this computer's DNS)</option>
+              <option value="cloudflare">Cloudflare (1.1.1.1)</option>
+              <option value="quad9">Quad9 (also blocks malware domains)</option>
+              <option value="mullvad">Mullvad (no logging)</option>
+            </select>
+            <p className="muted small">
+              Looks up the sites the built-in browser opens over encrypted DNS-over-HTTPS, so your network can't see or change
+              them. The provider sees them instead. If it can't be reached, pages won't load until you switch it off.
+              Downloads by yt-dlp still use this computer's DNS.
+            </p>
+          </div>
         </div>
         <div className="setting">
           <label htmlFor="al">Allow ads on</label>

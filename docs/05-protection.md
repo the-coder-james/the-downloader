@@ -12,6 +12,9 @@ The built-in browser visits sites that host video, and many of those are full of
 | 5. Cosmetic filtering | Empty ad boxes and "sponsored" blocks left on the page | `detector.js` + `cosmetic_css()` | Ads and trackers |
 | 8. The second engine | Downloading DRM-protected streams with N_m3u8DL-RE | `nre.rs` (ADR-0011) | Always on: the app reads the manifest first and refuses protected streams; no decryption options are ever passed |
 | 7. Recording from the player | Recording DRM-protected video; a page sending data the user didn't ask for | `mserec.rs` + `detector.js` (ADR-0010) | Always on: only after "Record from the player"; EME players refused in the page, encrypted init segments refused in Rust; nothing encrypted is written |
+| 10. Google Safe Browsing (opt-in) | New phishing and malware pages the domain lists miss | `safebrowsing.rs` (ADR-0014) | Your own API key, in the system's credential store; only hash prefixes are sent |
+| 11. Scriptlets (opt-in, macOS) | Anti-adblock walls and similar breakage | `scriptlets.rs` + `pagescript.rs` (ADR-0015) | Anti-adblock fixes; pinned uBlock Origin sources; trusted scriptlets never run |
+| 9. Private DNS (opt-in) | The local network seeing or changing which sites the browser opens | `doh.rs` in the proxy (ADR-0013) | Private DNS: Cloudflare, Quad9 or Mullvad; no fallback to plain DNS |
 | 6. Saving from the page | A page sending data the user didn't ask for, or a non-media file | `blobsave.rs` (ADR-0009) | Always on: only after "Save it from the page", one token per transfer, media containers only, size and order checked |
 
 ## How host blocking works
@@ -42,10 +45,10 @@ Counters and the last 50 blocked hosts feed the shield in the Browser view and t
 |---|---|---|
 | Ads from the site's own host over HTTPS (first-party ad paths) | The proxy only sees host names for HTTPS | **macOS: fixed** with WebKit content blockers (ADR-0012). Windows and Linux: still host-level; WebView2 `WebResourceRequested` and WebKitGTK filters planned |
 | Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) | Same reason | **macOS: applied** to every request by the content blocker. Windows and Linux: plain HTTP only, for now |
-| No uBlock-style scriptlets (anti-adblock defusers) | They need a resource bundle and careful sandboxing | Phase 4, opt-in |
+| uBlock-style scriptlets only on macOS | Windows and Linux need their own user-script swap | Opt-in on macOS (ADR-0015); others planned |
 | Cosmetic CSS is applied on page load, not on single-page-app navigation | No `pushState` hook yet | Phase 2 |
 | Cosmetic CSS is top frame only | Subframes lack IPC | Phase 4 (relay through the top frame) |
-| Malware lists are domain lists | Misses brand-new or compromised legitimate sites | Optional Safe Browsing lookup (opt-in, phase 4) |
+| Malware lists are domain lists | Misses brand-new or compromised legitimate sites | Optional Google Safe Browsing with your own key (ADR-0014) |
 | Pop-up blocking blocks every `window.open`, including wanted ones | Simple, safe default | The notice offers "Open it"; a per-site setting later |
 
 ## Testing it

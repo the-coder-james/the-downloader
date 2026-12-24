@@ -50,6 +50,15 @@ if (import.meta.env.DEV && "__TAURI_INTERNALS__" in window) {
     } else if (q.get("scenario") === "lists") {
       const { runListsScenario } = await import("./dev/scenario");
       setTimeout(() => void runListsScenario(), 1500);
+    } else if (open && q.get("scenario") === "doh") {
+      const { runDohScenario } = await import("./dev/scenario");
+      setTimeout(() => void runDohScenario(open), 1500);
+    } else if (open && q.get("scenario") === "scriptlets") {
+      const { runScriptletScenario } = await import("./dev/scenario");
+      setTimeout(() => void runScriptletScenario(open), 1500);
+    } else if (open && q.get("scenario") === "safebrowsing") {
+      const { runSafeBrowsingScenario } = await import("./dev/scenario");
+      setTimeout(() => void runSafeBrowsingScenario(), 1500);
     } else if (open && q.get("scenario") === "places") {
       const { runPlacesScenario } = await import("./dev/scenario");
       setTimeout(() => void runPlacesScenario(open), 1500);

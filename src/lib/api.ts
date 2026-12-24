@@ -31,6 +31,18 @@ export interface Settings {
   embedSubtitles: boolean;
   /** Optional filter lists switched on (ids). */
   extraLists: string[];
+  /** DNS-over-HTTPS for the built-in browser: "off" or a provider. */
+  dnsOverHttps: "off" | "cloudflare" | "quad9" | "mullvad";
+  /** Check page addresses with Google Safe Browsing (key kept in the system's credential store). */
+  safeBrowsing: boolean;
+  /** Run uBlock-style scriptlets from the ad lists (macOS). */
+  scriptlets: boolean;
+}
+
+export interface SafeBrowsingStatus {
+  /** A key is saved. The key itself never comes back to the UI. */
+  keySaved: boolean;
+  lastError: string | null;
 }
 
 export type ToolName = "yt-dlp" | "ffmpeg" | "deno" | "N_m3u8DL-RE";
@@ -287,6 +299,8 @@ export interface BlockerStatus {
   recent: BlockedEntry[];
   /** Rules the web engine applies to full addresses (macOS); null where only hosts are blocked. */
   fullUrlRules: number | null;
+  /** "off", "setting up", "ready (N scriptlets)" or "error: ...". */
+  scriptlets: string;
 }
 
 export const api = {
@@ -302,6 +316,9 @@ export const api = {
     invoke<JobInfo>("blob_save", { tab, blobUrl, title, pageUrl }),
   mseRecordStart: (tab: string, mseUrl: string, title: string, pageUrl: string) =>
     invoke<JobInfo>("mse_record_start", { tab, mseUrl, title, pageUrl }),
+  safeBrowsingSetKey: (key: string) => invoke<SafeBrowsingStatus>("safe_browsing_set_key", { key }),
+  safeBrowsingClearKey: () => invoke<SafeBrowsingStatus>("safe_browsing_clear_key"),
+  safeBrowsingStatus: () => invoke<SafeBrowsingStatus>("safe_browsing_status"),
   stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   retryDownload: (id: string) => invoke<JobInfo>("retry_download", { id }),
   removeJob: (id: string) => invoke<void>("remove_job", { id }),

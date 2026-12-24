@@ -26,6 +26,9 @@ const settings: Settings = {
   watchClipboard: false,
   embedSubtitles: true,
   extraLists: ["ubo-filters"],
+  dnsOverHttps: "off",
+  safeBrowsing: false,
+  scriptlets: false,
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -96,6 +99,7 @@ const blocker: BlockerStatus = {
   ],
   recent: [],
   fullUrlRules: 120065,
+  scriptlets: "off",
 };
 
 const setupMode = new URLSearchParams(location.search).has("setup");
@@ -156,6 +160,9 @@ export function installMock() {
         if (u.includes("/live/")) return { ...probe, title: "Harbour webcam (live)", isLive: true, liveFromStart: true, duration: null, subtitles: [], audioLanguages: [] };
         return u.includes("/playlist/") ? playlistProbe : probe;
       }
+      case "safe_browsing_status": return { keySaved: new URLSearchParams(location.search).has("sbkey"), lastError: null };
+      case "safe_browsing_set_key": return { keySaved: true, lastError: null };
+      case "safe_browsing_clear_key": return { keySaved: false, lastError: null };
       case "mse_record_start": return { ...jobs[0], id: "rec-1", player: true, live: false, recordingSince: Date.now(), title: (args as { title: string }).title };
       case "blob_save": return { ...jobs[0], id: "blob-1", blob: true, title: (args as { title: string }).title };
       case "start_downloads": return (args as { requests: unknown[] }).requests.map((_, i) => ({ ...jobs[0], id: `new-${i}` }));

@@ -87,8 +87,10 @@ Status as of 2026-12-24, on branch `phase-4`:
 | Full-URL blocking on macOS: ad lists converted to WebKit content-blocker JSON, compiled once and kept by WebKit, added to every tab; none on "Allow ads on" sites (ADR-0012) | ✅ Built. Real-app check: a first-party ad path blocked (never requested), lifted by "Allow ads on"; compiled lists reused on the next start |
 | "Dangerous site blocked" page in the tab instead of only a notice | ✅ Built. Real-app check with a URLhaus domain; Back returns |
 | List choice in Settings: uBlock filters (+ Privacy, Cookie notices), HaGeZi Multi PRO, eight regional EasyLists | ✅ Built. Real-app check: switching two on downloads only those two and grows the rules; switching off restores them |
-| Full-URL blocking on Windows and Linux | ⏳ To do (needs those systems to build and test) |
-| uBlock-style scriptlets, optional DNS-over-HTTPS, optional Safe Browsing lookup | ⏳ To do |
+| Optional DNS-over-HTTPS for the browser: Cloudflare, Quad9 or Mullvad, reached at fixed addresses, no silent fallback (ADR-0013) | ✅ Built. Real lookups through Cloudflare and Quad9 (Mullvad unreachable from the test network); real-app check loading an HTTPS page |
+| uBlock-style scriptlets, opt-in, macOS: uBlock Origin 1.78.2 sources pinned per file by SHA-256, converted by Deno in a read-only sandbox, injected at document start by swapping the tab's user scripts (ADR-0015) | ✅ Built. Real pipeline test (132 resources); real-app check: works on a new tab's first page and on later pages, off when switched off, detector unaffected. Found on the way: scriptlets need a `scriptletGlobals` wrapper or they fail silently |
+| Optional Google Safe Browsing with the user's own key, kept in the system's credential store; v5 hash-prefix lookups, so addresses aren't sent (ADR-0014) | ✅ Built. Real checks: a made-up key is refused by Google and not saved, the key never reaches the logs, Keychain round trip. A real match needs a key (`TDL_SAFE_BROWSING_KEY`) |
+| Scriptlets and full-URL blocking on Windows and Linux | ⏳ To do (needs those systems) |
 
 Planned approach per platform:
 

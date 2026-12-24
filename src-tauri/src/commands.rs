@@ -40,8 +40,13 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
         clipboard::reset();
     }
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
+    state.doh.set_provider(&settings.dns_over_https);
+    let scriptlets_changed = state.settings().scriptlets != settings.scriptlets;
     // Ads switched on or off, or a site allowed: give each tab the right rules.
     crate::cblock::apply_all(&app);
+    if scriptlets_changed {
+        set_up_scriptlets(&app, settings.scriptlets);
+    }
     if state.blocker.set_extra_lists(&settings.extra_lists) {
         // Lists chosen or dropped: download new ones, rebuild the engines and
         // the content blocker.
@@ -702,6 +707,73 @@ pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, t
         }
         Err(None) => Err("not allowed".into()),
     }
+}
+
+// ---------- scriptlets (scriptlets.rs, ADR-0015) ----------
+
+/// Switches scriptlets on (preparing them once, in the background) or off.
+pub fn set_up_scriptlets(app: &AppHandle, on: bool) {
+    let state = app.state::<AppState>();
+    state.blocker.set_scriptlets_on(on);
+    if !on {
+        return;
+    }
+    state.blocker.set_scriptlets_state("setting up");
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Ok(data), Ok(cache)) = (app.path().app_data_dir(), app.path().app_cache_dir()) else { return };
+        let blocker = app.state::<AppState>().blocker.clone();
+        match crate::scriptlets::prepare(&data, &cache).await {
+            Ok(resources) => {
+                let b = blocker.clone();
+                let _ = tokio::task::spawn_blocking(move || b.set_scriptlet_resources(resources)).await;
+                log::info!("scriptlets ready");
+            }
+            Err(e) => {
+                log::warn!("scriptlets: {e}");
+                blocker.set_scriptlets_state(&format!("error: {e}"));
+            }
+        }
+    });
+}
+
+// ---------- Google Safe Browsing (safebrowsing.rs, ADR-0014) ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeBrowsingStatus {
+    /// A key is saved in the system's credential store. The key itself is
+    /// never sent to the UI.
+    pub key_saved: bool,
+    pub last_error: Option<String>,
+}
+
+/// Checks the key with Google, then saves it in the credential store.
+#[tauri::command]
+pub async fn safe_browsing_set_key(state: State<'_, AppState>, key: String) -> CmdResult<SafeBrowsingStatus> {
+    let checker = state.safe_browsing.clone();
+    checker.set_key(&key).await?;
+    Ok(SafeBrowsingStatus { key_saved: true, last_error: None })
+}
+
+#[tauri::command]
+pub async fn safe_browsing_clear_key(state: State<'_, AppState>) -> CmdResult<SafeBrowsingStatus> {
+    let checker = state.safe_browsing.clone();
+    tauri::async_runtime::spawn_blocking(move || checker.clear_key()).await.map_err(|e| e.to_string())??;
+    Ok(SafeBrowsingStatus { key_saved: false, last_error: None })
+}
+
+#[tauri::command]
+pub async fn safe_browsing_status(state: State<'_, AppState>) -> CmdResult<SafeBrowsingStatus> {
+    let checker = state.safe_browsing.clone();
+    // The credential store can be slow (or ask the user): off the main thread.
+    let saved = tauri::async_runtime::spawn_blocking({
+        let c = checker.clone();
+        move || c.has_key()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(SafeBrowsingStatus { key_saved: saved, last_error: checker.last_error() })
 }
 
 // ---------- recording from the player (mserec.rs, ADR-0010) ----------

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-safe-browsing-status"
+description = "Enables the safe_browsing_status command without any pre-configured scope."
+commands.allow = ["safe_browsing_status"]
+
+[[permission]]
+identifier = "deny-safe-browsing-status"
+description = "Denies the safe_browsing_status command without any pre-configured scope."
+commands.deny = ["safe_browsing_status"]

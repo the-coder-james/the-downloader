@@ -45,6 +45,10 @@ pub struct AppState {
     pub blob_saves: crate::blobsave::Transfers,
     /// Recordings from players (see mserec.rs).
     pub recorders: crate::mserec::Recorders,
+    /// DNS-over-HTTPS for the browser's proxy (off unless chosen).
+    pub doh: Arc<crate::doh::Resolver>,
+    /// Google Safe Browsing (optional, user's own key).
+    pub safe_browsing: Arc<crate::safebrowsing::Checker>,
 }
 
 impl AppState {

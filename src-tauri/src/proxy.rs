@@ -15,21 +15,23 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 use crate::blocker::Blocker;
+use crate::doh::Resolver;
 
 const MAX_HEAD: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const BLOCKED: &[u8] =
     b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 30\r\nConnection: close\r\n\r\nBlocked by The Downloader shield";
 
-pub async fn start(blocker: Arc<Blocker>) -> std::io::Result<u16> {
+pub async fn start(blocker: Arc<Blocker>, resolver: Arc<Resolver>) -> std::io::Result<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     tauri::async_runtime::spawn(async move {
         loop {
             let Ok((socket, _)) = listener.accept().await else { continue };
             let blocker = blocker.clone();
+            let resolver = resolver.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = handle(socket, blocker).await;
+                let _ = handle(socket, blocker, resolver).await;
             });
         }
     });
@@ -53,14 +55,34 @@ fn split_authority(authority: &str, default_port: u16) -> Option<(String, u16)> 
     }
 }
 
-async fn connect(host: &str, port: u16) -> std::io::Result<TcpStream> {
-    match timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port))).await {
+/// Connects to `host:port`. With DNS-over-HTTPS on, the name is looked up
+/// through the provider (no plain DNS); otherwise the system resolves it.
+async fn connect(host: &str, port: u16, resolver: &Resolver) -> std::io::Result<TcpStream> {
+    let attempt = async {
+        let local = host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok();
+        if resolver.active().is_none() || local {
+            return TcpStream::connect((host, port)).await;
+        }
+        let ips = resolver
+            .lookup(host)
+            .await
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e))?;
+        let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, "no address");
+        for ip in ips {
+            match TcpStream::connect((ip, port)).await {
+                Ok(s) => return Ok(s),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    };
+    match timeout(CONNECT_TIMEOUT, attempt).await {
         Ok(r) => r,
         Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "connect timed out")),
     }
 }
 
-async fn handle(mut client: TcpStream, blocker: Arc<Blocker>) -> std::io::Result<()> {
+async fn handle(mut client: TcpStream, blocker: Arc<Blocker>, resolver: Arc<Resolver>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -94,7 +116,7 @@ async fn handle(mut client: TcpStream, blocker: Arc<Blocker>) -> std::io::Result
             client.write_all(BLOCKED).await?;
             return Ok(());
         }
-        let mut upstream = match connect(&host, port).await {
+        let mut upstream = match connect(&host, port, &resolver).await {
             Ok(s) => s,
             Err(_) => {
                 client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
@@ -120,7 +142,7 @@ async fn handle(mut client: TcpStream, blocker: Arc<Blocker>) -> std::io::Result
         client.write_all(BLOCKED).await?;
         return Ok(());
     }
-    let mut upstream = match connect(&host, port).await {
+    let mut upstream = match connect(&host, port, &resolver).await {
         Ok(s) => s,
         Err(_) => {
             client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
@@ -189,7 +211,7 @@ mod tests {
     #[tokio::test]
     async fn tunnels_allowed_hosts_and_refuses_blocked_ones() {
         let blocker = Arc::new(crate::blocker::blocker_with("||ads.test^", "||evil.test^"));
-        let port = start(blocker.clone()).await.unwrap();
+        let port = start(blocker.clone(), Arc::new(Resolver::default())).await.unwrap();
 
         // A local "site" that echoes five bytes.
         let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

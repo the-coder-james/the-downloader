@@ -58,6 +58,11 @@ TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=cblock npm run tauri dev
   # with a local page that loads /js/flyad.js and /js/normal.js and writes the result in its title (macOS)
 TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=danger TDL_DEV_ARG="http://<a domain on the URLhaus list>/" npm run tauri dev
 TDL_DEV_OPEN="http://127.0.0.1:1/" TDL_DEV_SCENARIO=lists npm run tauri dev               # switch two optional lists on and off
+TDL_DEV_OPEN="https://example.com/" TDL_DEV_SCENARIO=doh npm run tauri dev                 # load a page with DNS-over-HTTPS (Cloudflare)
+TDL_DEV_OPEN="http://127.0.0.1:8769/" TDL_DEV_SCENARIO=scriptlets \
+  TDL_DEV_RULES='127.0.0.1##+js(set-constant, tdlFlag, true)' npm run tauri dev
+  # with a local page whose head script writes "flag:<window.tdlFlag>" in its title (TDL_DEV_RULES: debug builds only)
+TDL_DEV_OPEN="http://127.0.0.1:1/" TDL_DEV_SCENARIO=safebrowsing npm run tauri dev        # a made-up key is refused, nothing saved
 TDL_DEV_OPEN="http://127.0.0.1:8767/" TDL_DEV_SCENARIO=nre TDL_DEV_DIR=/tmp/tdl-nre npm run tauri dev
   # with a local site holding clear/master.m3u8 and drm/master.m3u8 (a FairPlay key tag in its media playlist),
   # and N_m3u8DL-RE installed or on PATH: the clear one is saved with the other engine, the other refused
@@ -116,6 +121,10 @@ The app log then shows each scenario step, each layout change and where each tab
 | `browser.rs` | Address bar input, app-origin detection, the "Dangerous site blocked" page (escaped, self-contained) |
 | `mserec.rs` | Init segment and encryption detection (MP4 boxes, WebM ContentEncryption), tracks and parts, every refusal (other tab, wrong token, media before init, encrypted, not a stream, skipped track, too many tracks, oversize), discard and closed tabs, start-up cleanup touches only its own leftovers; with ffmpeg, a real H.264 + AAC recording with a quality switch becomes one MP4 with both parts |
 | `nre.rs` | DRM detection in manifests (DASH, Smooth, HLS FairPlay/Widevine/PlayReady/SAMPLE-AES, AES-128 allowed), media playlists of a master, a command line with no decryption options, progress from redraws, error and crash text, free names |
+| `safebrowsing.rs` | Expressions for Google's documented examples, canonicalization, response handling (canary, frame-only, unknown, other hashes), key shape; ignored: a made-up key refused, Keychain round trip, a real match with `TDL_SAFE_BROWSING_KEY` |
+| `scriptlets.rs` | Pinned files, the trust rule (trusted scriptlets never injected), IP-address hosts; ignored: the real pipeline (download, verify, Deno) and dumping the real script |
+| `pagescript.rs` | The wrapper (marker, `scriptletGlobals`) |
+| `doh.rs` | DNS query bytes, answer parsing (compression, CNAMEs, NXDOMAIN, wrong id, truncation), literals, switching providers; `real_doh_lookups` (ignored) asks each provider |
 | `cblock.rs` | Conversion keeps network rules only with exceptions after blocks, nothing to convert, identifiers follow the list text; `real_lists_convert` (ignored) converts the downloaded lists within WebKit's limit |
 | `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
 | `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
@@ -179,6 +188,9 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 **Protection**
 - [ ] The shield counter rises on an ad-heavy news site; pages still load.
 - [ ] macOS: Settings → Protection says "Full addresses are checked too: N rules". A site that serves ads from its own host shows fewer of them than before. "Allow ads on" brings them back after the reload.
+- [ ] Settings → Protection → Private DNS → Cloudflare → pages still load. On a network that blocks it, pages fail until it is switched off.
+- [ ] Settings → Protection → Google Safe Browsing → paste a real key → Save key → "A key is saved…". Visit https://testsafebrowsing.appspot.com/s/phishing.html → "Dangerous site blocked … Advisory provided by Google". Remove key → the switch turns off.
+- [ ] macOS: Anti-adblock fixes on (with "uBlock filters") → status "ready (N scriptlets)"; a site with an anti-adblock wall no longer shows it.
 - [ ] A known malware address → the tab shows "Dangerous site blocked" with the address; Back returns.
 - [ ] Settings → Protection → tick "uBlock filters" and a regional list → Save → they show as downloaded a moment later.
 - [ ] "Allow ads on this site" → reload → ad count for that site stops rising.

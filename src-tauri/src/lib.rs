@@ -6,14 +6,18 @@ mod clipboard;
 mod commands;
 mod cookies;
 mod detect;
+mod doh;
 mod errors;
 mod history;
 mod jobs;
 mod managed;
 mod mserec;
 mod nre;
+mod pagescript;
 mod places;
 mod proxy;
+mod safebrowsing;
+mod scriptlets;
 mod settings;
 mod state;
 mod tools;
@@ -66,12 +70,15 @@ pub fn run() {
                 settings.ad_allowlist.clone(),
             ));
             blocker.set_extra_lists(&settings.extra_lists);
-            let proxy_port = tauri::async_runtime::block_on(proxy::start(blocker.clone()))?;
+            let resolver = Arc::new(doh::Resolver::default());
+            resolver.set_provider(&settings.dns_over_https);
+            let proxy_port = tauri::async_runtime::block_on(proxy::start(blocker.clone(), resolver.clone()))?;
 
             let saved: HashMap<String, Job> = history::load(&handle)
                 .into_iter()
                 .map(|info| (info.id.clone(), Job { info, cancel: None, pid: None }))
                 .collect();
+            let settings_scriptlets = settings.scriptlets;
             app.manage(AppState {
                 slots: Slots::new(settings.max_concurrent as usize),
                 settings: RwLock::new(settings),
@@ -83,6 +90,8 @@ pub fn run() {
                 browser: Mutex::new(Default::default()),
                 blob_saves: Default::default(),
                 recorders: Default::default(),
+                doh: resolver,
+                safe_browsing: Default::default(),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
 
@@ -117,6 +126,10 @@ pub fn run() {
                 tauri::LogicalPosition::new(0.0, 0.0),
                 size,
             )?;
+
+            if settings_scriptlets {
+                commands::set_up_scriptlets(&handle, true);
+            }
 
             // Build the filter engines from disk, then refresh stale lists.
             // The web engine's content blocker (full addresses, macOS) is
@@ -221,6 +234,9 @@ pub fn run() {
             commands::blob_chunk,
             commands::blob_done,
             commands::mse_record_start,
+            commands::safe_browsing_set_key,
+            commands::safe_browsing_clear_key,
+            commands::safe_browsing_status,
             commands::mse_chunk,
             commands::mse_end,
             commands::remove_job,

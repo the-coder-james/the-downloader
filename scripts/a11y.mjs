@@ -32,6 +32,7 @@ const SCREENS = [
   ["pick dialog (record)", "/?view=browser&pick=mse"],
   ["downloads", "/?view=queue"],
   ["settings", "/?view=settings"],
+  ["settings (key saved)", "/?view=settings&sbkey=1"],
 ];
 const SIZES = [
   ["wide", 1180, 760],
