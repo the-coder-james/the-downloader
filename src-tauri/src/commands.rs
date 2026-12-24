@@ -10,11 +10,12 @@ use crate::blocker::BlockerStatus;
 use crate::detect::{self, DetectedMedia, MediaReport};
 use crate::jobs::{self, DownloadRequest, JobInfo};
 use crate::managed::{self, Tool};
+use crate::places::{PlacesList, Suggestion};
 use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::tools::{self, ToolStatus};
 use crate::ytdlp::{self, ProbeRequest, ProbeResult};
-use crate::{browser, history};
+use crate::{browser, clipboard, history};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -33,6 +34,10 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
         // Tabs and the browser window can't move between modes: close them.
         *state.settings.write().unwrap() = settings.clone();
         browser::close_all(&app);
+    }
+    if settings.watch_clipboard && !state.settings().watch_clipboard {
+        // Offer what is copied now, even if it was seen before.
+        clipboard::reset();
     }
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
     state.slots.set_limit(settings.max_concurrent as usize);
@@ -381,6 +386,48 @@ pub fn list_detected(state: State<'_, AppState>) -> Vec<DetectedMedia> {
 #[tauri::command]
 pub fn clear_detected(state: State<'_, AppState>) {
     state.detected.lock().unwrap().clear();
+}
+
+// ---------- bookmarks & history ----------
+
+#[tauri::command]
+pub fn places_list(state: State<'_, AppState>, query: Option<String>) -> PlacesList {
+    state.places.list(query.as_deref().unwrap_or(""))
+}
+
+/// Address bar suggestions for what the user is typing.
+#[tauri::command]
+pub fn places_suggest(state: State<'_, AppState>, query: String) -> Vec<Suggestion> {
+    if query.len() > 500 {
+        return vec![];
+    }
+    state.places.suggest(&query, 8)
+}
+
+#[tauri::command]
+pub fn bookmark_add(app: AppHandle, state: State<'_, AppState>, url: String, title: String) -> CmdResult<()> {
+    state.places.add_bookmark(&url, &title)?;
+    browser::places_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn bookmark_remove(app: AppHandle, state: State<'_, AppState>, url: String) {
+    state.places.remove_bookmark(&url);
+    browser::places_changed(&app);
+}
+
+#[tauri::command]
+pub fn history_remove(app: AppHandle, state: State<'_, AppState>, url: String) {
+    state.places.remove_visit(&url);
+    browser::places_changed(&app);
+}
+
+#[tauri::command]
+pub fn history_clear(app: AppHandle, state: State<'_, AppState>) {
+    state.places.clear_history();
+    state.places.save_if_dirty();
+    browser::places_changed(&app);
 }
 
 // ---------- blocker ----------

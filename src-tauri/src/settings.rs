@@ -36,6 +36,10 @@ pub struct Settings {
     pub auto_update_tools: bool,
     /// "embedded" (tabs inside the main window) or "window" (a separate window).
     pub browser_mode: String,
+    /// Record pages visited in the built-in browser (for suggestions and History).
+    pub remember_history: bool,
+    /// When the app gets focus, offer to download a video link that was copied.
+    pub watch_clipboard: bool,
 }
 
 impl Default for Settings {
@@ -58,6 +62,8 @@ impl Default for Settings {
             auto_update_tools: true,
             // Child webviews are least tested on Linux: start with a window there.
             browser_mode: if cfg!(target_os = "linux") { "window".into() } else { "embedded".into() },
+            remember_history: true,
+            watch_clipboard: false,
         }
     }
 }

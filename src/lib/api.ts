@@ -23,6 +23,10 @@ export interface Settings {
   autoUpdateTools: boolean;
   /** Tabs inside the main window, or a separate browser window. */
   browserMode: "embedded" | "window";
+  /** Record pages visited in the built-in browser. */
+  rememberHistory: boolean;
+  /** Offer to download a copied video link when the app gets focus. */
+  watchClipboard: boolean;
 }
 
 export type ToolName = "yt-dlp" | "ffmpeg" | "deno";
@@ -170,6 +174,31 @@ export interface Bounds {
   height: number;
 }
 
+export interface Bookmark {
+  url: string;
+  title: string;
+  addedAt: number;
+}
+
+export interface Visit {
+  url: string;
+  title: string;
+  lastVisit: number;
+  visits: number;
+}
+
+export interface PlacesList {
+  bookmarks: Bookmark[];
+  /** Newest first, at most 300. */
+  history: Visit[];
+}
+
+export interface Suggestion {
+  url: string;
+  title: string;
+  bookmarked: boolean;
+}
+
 export interface BlockedNavigation {
   url: string;
   reason: "malware" | "scheme" | "popup" | "download";
@@ -232,6 +261,12 @@ export const api = {
     invoke<void>("browser_set_layout", { bounds, viewportWidth, visible }),
   browserZoom: (step: "in" | "out" | "reset") => invoke<number>("browser_zoom", { step }),
   browserOpenExternal: () => invoke<void>("browser_open_external"),
+  placesList: (query?: string) => invoke<PlacesList>("places_list", { query: query ?? null }),
+  placesSuggest: (query: string) => invoke<Suggestion[]>("places_suggest", { query }),
+  bookmarkAdd: (url: string, title: string) => invoke<void>("bookmark_add", { url, title }),
+  bookmarkRemove: (url: string) => invoke<void>("bookmark_remove", { url }),
+  historyRemove: (url: string) => invoke<void>("history_remove", { url }),
+  historyClear: () => invoke<void>("history_clear"),
   listDetected: () => invoke<DetectedMedia[]>("list_detected"),
   clearDetected: () => invoke<void>("clear_detected"),
   blockerStatus: () => invoke<BlockerStatus>("blocker_status"),

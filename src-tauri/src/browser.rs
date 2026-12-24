@@ -253,24 +253,32 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
         })
         .on_page_load(move |webview, payload| {
             let state = load_app.state::<AppState>();
-            {
+            let finished = {
                 let mut b = state.browser.lock().unwrap();
-                if let Some(tab) = b.tab_mut(webview.label()) {
+                b.tab_mut(webview.label()).map(|tab| {
                     let url = payload.url().to_string();
                     if tab.url != url {
                         tab.title.clear();
                     }
                     tab.url = url;
                     tab.loading = matches!(payload.event(), PageLoadEvent::Started);
-                }
+                    (tab.url.clone(), tab.title.clone())
+                })
+            };
+            if let (Some((url, title)), PageLoadEvent::Finished) = (finished, payload.event()) {
+                record_visit(&load_app, &url, &title);
             }
             changed(&load_app);
         })
         .on_document_title_changed(move |webview, title| {
             let title: String = title.chars().take(300).collect();
             let state = title_app.state::<AppState>();
-            if let Some(tab) = state.browser.lock().unwrap().tab_mut(webview.label()) {
+            let url = state.browser.lock().unwrap().tab_mut(webview.label()).map(|tab| {
                 tab.title = title.clone();
+                tab.url.clone()
+            });
+            if let Some(url) = url {
+                state.places.set_title(&url, &title);
             }
             if webview.label() == WINDOW_TAB {
                 if let Some(w) = title_app.get_window(WINDOW_LABEL) {
@@ -284,6 +292,19 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
     let builder = builder.profile_identifier(PROFILE_ID);
 
     Ok(builder)
+}
+
+/// Adds a page to the history, when history is on.
+fn record_visit(app: &AppHandle, url: &str, title: &str) {
+    let state = app.state::<AppState>();
+    if state.settings().remember_history && state.places.visit(url, title) {
+        places_changed(app);
+    }
+}
+
+/// Tells the UI that bookmarks or history changed (it re-reads what it shows).
+pub fn places_changed(app: &AppHandle) {
+    let _ = app.emit_to("main", "places-changed", ());
 }
 
 pub fn focus_main(app: &AppHandle) {
@@ -539,6 +560,7 @@ pub fn spa_navigated(app: &AppHandle, label: &str, url: &str, title: Option<&str
             tab.title = t.chars().take(300).collect();
         }
     }
+    record_visit(app, new.as_str(), title.unwrap_or(""));
     changed(app);
 }
 

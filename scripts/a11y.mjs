@@ -22,6 +22,8 @@ const SCREENS = [
   ["first run", "/?setup=1"],
   ["browser (tabs)", "/?view=browser"],
   ["browser (no tabs)", "/?view=browser&empty=1"],
+  ["browser (bookmarks)", "/?view=browser&panel=bookmarks"],
+  ["browser (history)", "/?view=browser&panel=history"],
   ["pick dialog", "/?view=browser&pick=1"],
   ["downloads", "/?view=queue"],
   ["settings", "/?view=settings"],
@@ -114,6 +116,25 @@ async function keyboardChecks() {
   const tabStops = await page.$$eval('[role="tab"]', (els) => els.filter((e) => e.tabIndex === 0).length);
   check(tabStops === 1, "the tab list has one Tab stop");
   check(back, "Escape closes the dialog and returns focus to the button that opened it");
+
+  // Address suggestions: a combobox; arrows choose, Escape closes, focus stays in the input.
+  await page.goto(base + "/?view=browser", { waitUntil: "networkidle0" });
+  await page.click("#address", { clickCount: 3 });
+  await page.keyboard.type("sunset");
+  await page.waitForSelector("#address-suggestions:not([hidden]) [role=option]");
+  check(await page.$eval("#address", (e) => e.getAttribute("aria-expanded") === "true"), "typing in the address bar opens suggestions");
+  await page.keyboard.press("ArrowDown");
+  const chosen = await page.$eval("#address", (e) => {
+    const id = e.getAttribute("aria-activedescendant");
+    return !!id && document.getElementById(id)?.getAttribute("aria-selected") === "true" && document.activeElement === e;
+  });
+  check(chosen, "ArrowDown marks a suggestion as chosen while focus stays in the input");
+  await page.addScriptTag({ path: AXE });
+  const open = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] } })).violations.map((v) => v.id));
+  check(open.length === 0, `no violations with suggestions open${open.length ? ` (${open.join(", ")})` : ""}`);
+  await page.keyboard.press("Escape");
+  const closed = await page.$eval("#address", (e) => e.getAttribute("aria-expanded") === "false" && document.activeElement === e);
+  check(closed, "Escape closes suggestions and keeps focus in the address bar");
 
   // Toasts pause while hovered.
   await page.goto(base + "/?probe=1", { waitUntil: "networkidle0" });

@@ -2,7 +2,7 @@
 // no Tauri), answer the backend commands with sample data so every screen can
 // be looked at and styled. Never included in the Tauri app.
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { BlockerStatus, DetectedMedia, JobInfo, ProbeResult, Settings, ToolInfo } from "../lib/api";
+import type { BlockerStatus, Bookmark, DetectedMedia, JobInfo, ProbeResult, Settings, ToolInfo, Visit } from "../lib/api";
 
 const now = Date.now();
 const settings: Settings = {
@@ -22,6 +22,8 @@ const settings: Settings = {
   showOverlay: true,
   autoUpdateTools: true,
   browserMode: "embedded",
+  rememberHistory: true,
+  watchClipboard: false,
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -75,6 +77,19 @@ const browserSnap = {
   active: new URLSearchParams(location.search).has("empty") ? null : "tab-1",
 };
 
+let bookmarks: Bookmark[] = [
+  { url: page, title: "Sunset timelapse over the bay", addedAt: now - 86_400_000 },
+  { url: "https://videos.example.com/channel/nature", title: "Nature channel", addedAt: now - 3 * 86_400_000 },
+];
+let history: Visit[] = [
+  { url: page, title: "Sunset timelapse over the bay", lastVisit: now - 60_000, visits: 4 },
+  { url: "https://example.org/news/today", title: "Today's news", lastVisit: now - 600_000, visits: 1 },
+  { url: "https://videos.example.com/watch/city-lights", title: "City lights at night", lastVisit: now - 7_200_000, visits: 2 },
+  { url: "https://duckduckgo.com/?q=timelapse", title: "timelapse at DuckDuckGo", lastVisit: now - 7_300_000, visits: 1 },
+];
+const hit = (q: string, url: string, title: string) =>
+  q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => url.toLowerCase().includes(w) || title.toLowerCase().includes(w));
+
 export function installMock() {
   // Let the real event API register listeners without a backend.
   (window as unknown as { __TAURI_EVENT_PLUGIN_INTERNALS__: unknown }).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
@@ -99,6 +114,25 @@ export function installMock() {
       case "probe": await new Promise((r) => setTimeout(r, 600)); return probe;
       case "browser_state": return browserSnap;
       case "browser_open": case "browser_navigate": case "browser_new_tab": return page;
+      case "places_list": {
+        const q = (args as { query: string | null }).query ?? "";
+        return { bookmarks: bookmarks.filter((b) => hit(q, b.url, b.title)), history: history.filter((v) => hit(q, v.url, v.title)) };
+      }
+      case "places_suggest": {
+        const q = (args as { query: string }).query;
+        return [
+          ...bookmarks.filter((b) => hit(q, b.url, b.title)).map((b) => ({ url: b.url, title: b.title, bookmarked: true })),
+          ...history.filter((v) => hit(q, v.url, v.title) && !bookmarks.some((b) => b.url === v.url)).map((v) => ({ url: v.url, title: v.title, bookmarked: false })),
+        ].slice(0, 8);
+      }
+      case "bookmark_add": {
+        const { url, title } = args as { url: string; title: string };
+        bookmarks = [{ url, title, addedAt: Date.now() }, ...bookmarks.filter((b) => b.url !== url)];
+        return null;
+      }
+      case "bookmark_remove": bookmarks = bookmarks.filter((b) => b.url !== (args as { url: string }).url); return null;
+      case "history_remove": history = history.filter((v) => v.url !== (args as { url: string }).url); return null;
+      case "history_clear": history = []; return null;
       case "plugin:event|listen": return Math.floor(Math.random() * 1e6);
       default: return null;
     }

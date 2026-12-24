@@ -19,7 +19,7 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | Icons | lucide-react | 1.96 | Consistent, tree-shaken SVG icons |
 | Build | Vite | 8.4 (Rolldown/Oxc) | Fast dev server; Tauri's documented setup |
 | Types | TypeScript | 7.1 (native compiler) | Strict mode, catches API drift between Rust and TS |
-| Tauri plugins | dialog 2.9, opener 2.7, log 2.10 | | Folder picker; "Show in folder" and "Open" (called from Rust); logs |
+| Tauri plugins | dialog 2.9, opener 2.7, log 2.10, clipboard-manager 2.5 | | Folder picker; "Show in folder" and "Open" (called from Rust); logs; reading a copied link for the opt-in clipboard watcher (from Rust only, no UI permission) |
 | Node | 24 LTS (`.nvmrc`) | Needs ≥ 22.12 for Vite 8 | Only used to build the UI |
 
 ## External tools (runtime)

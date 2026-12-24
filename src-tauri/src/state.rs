@@ -28,6 +28,8 @@ pub struct AppState {
     pub script_token: String,
     /// Open tabs (or the browser window) and where the active tab is drawn.
     pub browser: Mutex<crate::browser::Browser>,
+    /// Bookmarks and browsing history.
+    pub places: crate::places::Places,
 }
 
 impl AppState {

@@ -61,3 +61,43 @@ export async function runTabScenario(firstUrl: string) {
     step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
+
+/** TDL_DEV_SCENARIO=places: history, bookmarks and suggestions in the real app. */
+export async function runPlacesScenario(firstUrl: string) {
+  const step = (s: string) => debugLog(`places: ${s}`);
+  const tab = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active);
+  const show = async (what: string) => {
+    const l = await api.placesList();
+    step(`${what}: history=[${l.history.map((v) => `${v.url} "${v.title}" x${v.visits}`).join(", ")}] bookmarks=[${l.bookmarks.map((b) => b.url).join(", ")}]`);
+  };
+  try {
+    step("open first page");
+    await useApp.getState().openBrowser(firstUrl);
+    await wait(5000);
+    await show("after first load");
+
+    step("navigate to example.com, then back to the first page");
+    await api.browserNavigate("https://example.com/");
+    await wait(3000);
+    await api.browserNavigate(firstUrl);
+    await wait(4000);
+    await show("after two more loads");
+
+    step("bookmark the page");
+    const t = tab();
+    if (!t) throw new Error("no active tab");
+    await useApp.getState().toggleBookmark(t.url, t.title);
+    step(`store bookmarks=${useApp.getState().places.bookmarks.length}`);
+
+    const s = await api.placesSuggest("exa");
+    step(`suggest "exa": ${s.map((x) => `${x.url}${x.bookmarked ? " (bookmarked)" : ""}`).join(", ")}`);
+
+    step("remove the bookmark and example.com from history");
+    await useApp.getState().toggleBookmark(t.url, t.title);
+    await api.historyRemove("https://example.com/");
+    await show("at the end");
+    step("done");
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}

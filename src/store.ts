@@ -10,6 +10,7 @@ import {
   type DetectedMedia,
   type JobInfo,
   type PickedVideo,
+  type PlacesList,
   type ProbeResult,
   type Settings,
   type ToolInfo,
@@ -47,6 +48,10 @@ interface AppStore {
   detected: DetectedMedia[];
   blocker: BlockerStatus | null;
   browser: BrowserSnapshot;
+  /** All bookmarks and the latest history (unfiltered). */
+  places: PlacesList;
+  /** Goes up whenever bookmarks or history change, so filtered lists re-read. */
+  placesRev: number;
   drmPages: string[];
   picked: PickedVideo | null;
   probe: ProbeState;
@@ -66,6 +71,11 @@ interface AppStore {
   openBrowser: (url?: string) => Promise<void>;
   /** Re-reads the tabs from Rust (events can arrive late or be missed). */
   refreshBrowser: () => Promise<void>;
+  refreshPlaces: () => Promise<void>;
+  /** Adds or removes a bookmark for a page. */
+  toggleBookmark: (url: string, title: string) => Promise<void>;
+  /** Shows a link on the Download view and asks yt-dlp about it. */
+  downloadLink: (url: string) => void;
 }
 
 let toastId = 0;
@@ -81,6 +91,8 @@ export const useApp = create<AppStore>((set, get) => ({
   detected: [],
   blocker: null,
   browser: { mode: "embedded", tabs: [], active: null },
+  places: { bookmarks: [], history: [] },
+  placesRev: 0,
   drmPages: [],
   picked: null,
   probe: { url: "", referer: null, loading: false, result: null, error: null },
@@ -106,6 +118,15 @@ export const useApp = create<AppStore>((set, get) => ({
     await listen<BrowserSnapshot>("browser-state", (e) => {
       debugLog(`browser-state: ${e.payload.tabs.length} tab(s), active ${e.payload.active}`);
       set({ browser: e.payload });
+    });
+    await listen("places-changed", () => void get().refreshPlaces());
+    await listen<{ url: string }>("clipboard-link", (e) => {
+      const url = e.payload.url;
+      get().notify({
+        kind: "info",
+        text: `You copied a video link: ${shortUrl(url)}`,
+        action: { label: "Download it", run: () => get().downloadLink(url) },
+      });
     });
     await listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload }));
     await listen<ToolProgress>("tool-progress", (e) => {
@@ -157,6 +178,7 @@ export const useApp = create<AppStore>((set, get) => ({
       set({ ready: true });
     }
     void get().refreshTools();
+    void get().refreshPlaces();
   },
 
   setView: (view) => set({ view }),
@@ -237,7 +259,43 @@ export const useApp = create<AppStore>((set, get) => ({
       /* keep the last known state */
     }
   },
+
+  refreshPlaces: async () => {
+    try {
+      const places = await api.placesList();
+      set((s) => ({ places, placesRev: s.placesRev + 1 }));
+    } catch {
+      /* keep the last known list */
+    }
+  },
+
+  toggleBookmark: async (url, title) => {
+    const on = get().places.bookmarks.some((b) => b.url === url);
+    try {
+      await (on ? api.bookmarkRemove(url) : api.bookmarkAdd(url, title));
+      get().notify({ kind: "success", text: on ? "Bookmark removed" : "Bookmarked" });
+    } catch (e) {
+      get().notify({ kind: "error", text: errorText(e) });
+    }
+    await get().refreshPlaces();
+  },
+
+  downloadLink: (url) => {
+    set({ view: "download", picked: null });
+    void get().runProbe(url);
+  },
 }));
+
+/** "example.com/watch?v=…" for notifications: host and the start of the path. */
+function shortUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const rest = `${u.pathname}${u.search}`;
+    return `${u.host.replace(/^www\./, "")}${rest.length > 32 ? `${rest.slice(0, 31)}…` : rest}`;
+  } catch {
+    return url.slice(0, 48);
+  }
+}
 
 /** The tab whose page is shown (or the browser window's page). */
 export function activeTab(s: { browser: BrowserSnapshot }): Tab | undefined {

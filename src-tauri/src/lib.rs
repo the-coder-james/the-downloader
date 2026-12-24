@@ -1,5 +1,6 @@
 mod blocker;
 mod browser;
+mod clipboard;
 mod commands;
 mod cookies;
 mod detect;
@@ -7,6 +8,7 @@ mod errors;
 mod history;
 mod jobs;
 mod managed;
+mod places;
 mod proxy;
 mod settings;
 mod state;
@@ -39,6 +41,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle().clone();
             log::info!(
@@ -73,6 +76,7 @@ pub fn run() {
                 proxy_port,
                 script_token: uuid::Uuid::new_v4().simple().to_string(),
                 browser: Mutex::new(Default::default()),
+                places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
 
             // The main window is a plain window holding the UI webview, so the
@@ -119,6 +123,16 @@ pub fn run() {
                 auto_update_ytdlp(&app_handle).await;
             });
 
+            // Write bookmark and history changes a moment after they happen.
+            let app_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    let places = app_handle.clone();
+                    let _ = tokio::task::spawn_blocking(move || places.state::<AppState>().places.save_if_dirty()).await;
+                }
+            });
+
             // Tell the UI about blocker changes, at most once a second.
             let b = blocker;
             let app_handle = handle.clone();
@@ -136,11 +150,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the main window quits the app, browser included.
-            if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
-                    window.app_handle().exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                // Closing the main window quits the app, browser included.
+                tauri::WindowEvent::CloseRequested { .. } => window.app_handle().exit(0),
+                // Coming back to the app: offer a copied video link (opt-in).
+                // Off the main thread: on Linux a read waits on the app that owns the copy.
+                tauri::WindowEvent::Focused(true) => {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn_blocking(move || clipboard::check(&app));
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -173,6 +195,12 @@ pub fn run() {
             commands::browser_set_layout,
             commands::browser_zoom,
             commands::browser_open_external,
+            commands::places_list,
+            commands::places_suggest,
+            commands::bookmark_add,
+            commands::bookmark_remove,
+            commands::history_remove,
+            commands::history_clear,
             commands::list_detected,
             commands::clear_detected,
             commands::blocker_status,
@@ -180,8 +208,15 @@ pub fn run() {
             commands::report_media,
             commands::page_config,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running The Downloader");
+        .build(tauri::generate_context!())
+        .expect("error while building The Downloader")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.places.save_if_dirty();
+                }
+            }
+        });
 }
 
 /// Weekly: if the app installed yt-dlp itself, check for a new release and

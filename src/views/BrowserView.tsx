@@ -1,13 +1,24 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
-  ArrowLeft, ArrowRight, Download, ExternalLink, Globe, LoaderCircle, Minus, MousePointerClick, Plus, RotateCw,
-  ShieldCheck, Trash2, TriangleAlert, X,
+  ArrowLeft, ArrowRight, Clock, Download, ExternalLink, Globe, LoaderCircle, Minus, MousePointerClick, Plus, RotateCw,
+  ShieldCheck, Star, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import { api, errorText, type DetectedMedia, type Tab } from "../lib/api";
 import { KIND_LABEL, fileName, host, timeAgo } from "../lib/format";
 import { activeTab, useApp } from "../store";
 import { ToolsSetup } from "../components/ToolsSetup";
 import { Segmented } from "../components/Segmented";
+import { AddressInput } from "../components/AddressInput";
+import { PlacesPanel } from "../components/PlacesPanel";
+
+type Panel = "media" | "bookmarks" | "history";
+const PANELS: Panel[] = ["media", "bookmarks", "history"];
+
+/** The side panel to start with (?panel= lets the preview and tests open one). */
+function initialPanel(): Panel {
+  const p = new URLSearchParams(location.search).get("panel") as Panel | null;
+  return p && PANELS.includes(p) ? p : "media";
+}
 
 /**
  * Keeps the native page (a child webview drawn above this HTML) on the slot,
@@ -73,14 +84,19 @@ export function BrowserView() {
   const picked = useApp((s) => s.picked);
   const openBrowser = useApp((s) => s.openBrowser);
   const notify = useApp((s) => s.notify);
+  const places = useApp((s) => s.places);
+  const toggleBookmark = useApp((s) => s.toggleBookmark);
   const [address, setAddress] = useState(tab?.url ?? "");
   const [scope, setScope] = useState<"page" | "all">("page");
+  const [panel, setPanel] = useState<Panel>(initialPanel);
+  // While address suggestions are open the page is hidden: it would cover them.
+  const [suggesting, setSuggesting] = useState(false);
   const addressRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const embedded = snap.mode === "embedded";
   const hasPage = snap.tabs.length > 0;
-  const slot = usePageSlot(embedded && hasPage && !picked);
+  const slot = usePageSlot(embedded && hasPage && !picked && !suggesting);
 
   useEffect(() => setAddress(tab?.url ?? ""), [tab?.id, tab?.url]);
 
@@ -107,10 +123,19 @@ export function BrowserView() {
     await refreshBrowser();
   }
 
+  function openPage(url: string) {
+    void (hasPage ? act(() => api.browserNavigate(url)) : openBrowser(url));
+  }
+
   function go(e: FormEvent) {
     e.preventDefault();
     if (!address.trim()) return;
-    void (hasPage ? act(() => api.browserNavigate(address)) : openBrowser(address));
+    openPage(address);
+  }
+
+  const bookmarked = !!tab && places.bookmarks.some((b) => b.url === tab.url);
+  function bookmarkPage() {
+    if (tab?.url) void toggleBookmark(tab.url, tab.title);
   }
 
   function getMedia(d: DetectedMedia) {
@@ -166,7 +191,7 @@ export function BrowserView() {
     tabRefs.current[id]?.focus();
   }
 
-  // Ctrl/Cmd+T new tab, +W close tab, +L address bar (while the UI has focus).
+  // Ctrl/Cmd+T new tab, +W close tab, +L address bar, +D bookmark (while the UI has focus).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || picked) return;
@@ -179,13 +204,17 @@ export function BrowserView() {
         void act(() => api.browserCloseTab(tab.id));
       } else if (k === "l") {
         e.preventDefault();
+        addressRef.current?.focus();
         addressRef.current?.select();
+      } else if (k === "d" && tab) {
+        e.preventDefault();
+        bookmarkPage();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [embedded, tab?.id, picked]);
+  }, [embedded, tab?.id, tab?.url, tab?.title, picked, bookmarked]);
 
   const pageHost = host(pageUrl);
   const adsAllowedHere = !!settings?.adAllowlist.some((d) => pageHost === d || pageHost.endsWith(`.${d}`));
@@ -246,18 +275,26 @@ export function BrowserView() {
         <button type="button" className="icon" aria-label="Reload" disabled={!hasPage} onClick={() => act(() => api.browserReload())}>
           {tab?.loading ? <LoaderCircle size={16} className="spin" aria-hidden /> : <RotateCw size={16} aria-hidden />}
         </button>
-        <label className="sr-only" htmlFor="address">Address or search</label>
-        <input
-          id="address"
-          ref={addressRef}
-          type="text"
-          spellCheck={false}
-          autoComplete="off"
-          placeholder="Search or type an address"
+        <AddressInput
           value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          onFocus={(e) => e.currentTarget.select()}
+          onChange={setAddress}
+          onPick={openPage}
+          onOpenChange={setSuggesting}
+          inputRef={addressRef}
         />
+        {hasPage && (
+          <button
+            type="button"
+            className="icon"
+            aria-pressed={bookmarked}
+            aria-label="Bookmark this page"
+            aria-keyshortcuts="Control+D Meta+D"
+            title={bookmarked ? "Remove bookmark (Ctrl/Cmd+D)" : "Bookmark this page (Ctrl/Cmd+D)"}
+            onClick={bookmarkPage}
+          >
+            <Star size={16} aria-hidden className={bookmarked ? "star-on" : ""} />
+          </button>
+        )}
         <button type="submit" className="primary">
           <Globe size={16} aria-hidden /> {hasPage ? "Go" : "Open"}
         </button>
@@ -301,6 +338,7 @@ export function BrowserView() {
               <button className="primary" onClick={() => void openBrowser()}>
                 <Globe size={16} aria-hidden /> Open the home page
               </button>
+              <QuickLinks onOpen={openPage} />
             </div>
           ) : !embedded ? (
             <div className="start">
@@ -310,7 +348,7 @@ export function BrowserView() {
                 The page is open in its own window. You can show pages here instead: Settings → Browser → "Show pages".
               </p>
             </div>
-          ) : (
+          ) : suggesting ? null : (
             <div className="start muted" aria-hidden>
               <LoaderCircle className="spin" size={24} />
             </div>
@@ -343,6 +381,22 @@ export function BrowserView() {
             </button>
           )}
 
+          <Segmented
+            small
+            label="Side panel"
+            value={panel}
+            onChange={setPanel}
+            options={[
+              { value: "media", label: "Media" },
+              { value: "bookmarks", label: "Bookmarks" },
+              { value: "history", label: "History" },
+            ]}
+          />
+
+          {panel !== "media" ? (
+            <PlacesPanel kind={panel} onOpen={openPage} />
+          ) : (
+          <>
           <div className="side-head">
             <h2>Found media</h2>
             <button
@@ -392,8 +446,42 @@ export function BrowserView() {
               ))}
             </ul>
           )}
+          </>
+          )}
         </aside>
       </div>
+    </div>
+  );
+}
+
+/** Bookmarks and recent pages on the start screen. */
+function QuickLinks({ onOpen }: { onOpen: (url: string) => void }) {
+  const places = useApp((s) => s.places);
+  const bookmarks = places.bookmarks.slice(0, 8);
+  const recent = places.history.filter((v) => !bookmarks.some((b) => b.url === v.url)).slice(0, 6);
+  if (!bookmarks.length && !recent.length) return null;
+  const link = (url: string, title: string, icon: ReactNode) => (
+    <li key={url}>
+      <button className="quick" title={url} onClick={() => onOpen(url)}>
+        {icon}
+        <span>{title || host(url)}</span>
+      </button>
+    </li>
+  );
+  return (
+    <div className="quick-links">
+      {bookmarks.length > 0 && (
+        <section aria-labelledby="ql-bookmarks">
+          <h3 id="ql-bookmarks">Bookmarks</h3>
+          <ul>{bookmarks.map((b) => link(b.url, b.title, <Star size={14} aria-hidden className="star-on" />))}</ul>
+        </section>
+      )}
+      {recent.length > 0 && (
+        <section aria-labelledby="ql-recent">
+          <h3 id="ql-recent">Recently visited</h3>
+          <ul>{recent.map((v) => link(v.url, v.title, <Clock size={14} aria-hidden />))}</ul>
+        </section>
+      )}
     </div>
   );
 }

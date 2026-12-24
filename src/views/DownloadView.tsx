@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Globe, Link, LoaderCircle, MousePointerClick, Search, TriangleAlert } from "lucide-react";
 import { ProbeCard } from "../components/ProbeCard";
 import { ToolsSetup } from "../components/ToolsSetup";
@@ -11,6 +11,11 @@ export function DownloadView() {
   const openBrowser = useApp((s) => s.openBrowser);
   const setView = useApp((s) => s.setView);
   const [input, setInput] = useState(probe.url);
+
+  // A link can arrive from elsewhere (a copied link): show it.
+  useEffect(() => {
+    if (probe.url) setInput(probe.url);
+  }, [probe.url]);
 
   function submit(e: FormEvent) {
     e.preventDefault();

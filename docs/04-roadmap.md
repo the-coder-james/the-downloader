@@ -61,8 +61,8 @@ Status as of 2026-12-24, on branch `phase-2`:
 | SPA awareness: `history.pushState` updates the tab, groups found media under the new URL, and refreshes cosmetic CSS | ✅ Built, tested |
 | Never ad-block a site open in any tab (not only the active one) | ✅ Built, tested |
 | UI errors go to the log file | ✅ Built |
-| Bookmarks and history for the built-in browser | ⏳ To do |
-| Clipboard watcher (opt-in): offer to download a copied video link | ⏳ To do |
+| **Bookmarks and history**: star in the address bar (Ctrl/Cmd+D), address bar suggestions from both, Bookmarks and History in the side panel (search, remove, clear), quick links on the start screen; history can be switched off | ✅ Built. Checked in the real app with a scripted scenario (`TDL_DEV_SCENARIO=places`) |
+| **Clipboard watcher** (opt-in, off by default): when you switch to the app, a copied link to a video site or a media file is offered as "Download it". Read in Rust only on focus; the UI has no clipboard access | ✅ Built, link matching unit-tested. Not yet tried in the real app |
 | Manual check on Windows and Linux (child webviews, placement, HiDPI) | ⏳ To do |
 
 ## Phase 3: deeper detection (≈ 4 weeks)

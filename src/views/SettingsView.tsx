@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { CircleCheck, CircleX, FolderOpen, LoaderCircle, RefreshCw } from "lucide-react";
+import { CircleCheck, CircleX, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorText, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useApp } from "../store";
@@ -13,6 +13,7 @@ export function SettingsView() {
   const notify = useApp((s) => s.notify);
   const [draft, setDraft] = useState<Settings | null>(saved);
   const [allowText, setAllowText] = useState(saved?.adAllowlist.join("\n") ?? "");
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     setDraft(saved);
@@ -27,6 +28,17 @@ export function SettingsView() {
   async function pickFolder() {
     const dir = await open({ directory: true, defaultPath: draft!.downloadDir || undefined });
     if (typeof dir === "string") set("downloadDir", dir);
+  }
+
+  async function clearHistory() {
+    setConfirmClear(false);
+    try {
+      await api.historyClear();
+      void useApp.getState().refreshPlaces();
+      notify({ kind: "success", text: "History cleared" });
+    } catch (e) {
+      notify({ kind: "error", text: errorText(e) });
+    }
   }
 
   async function updateLists() {
@@ -101,6 +113,19 @@ export function SettingsView() {
           <label htmlFor="mc">Downloads at the same time</label>
           <input id="mc" type="number" min={1} max={8} value={draft.maxConcurrent} onChange={(e) => set("maxConcurrent", Number(e.target.value))} />
         </div>
+        <div className="setting">
+          <label htmlFor="wc">Copied links</label>
+          <div>
+            <label className="switch">
+              <input id="wc" type="checkbox" checked={draft.watchClipboard} onChange={(e) => set("watchClipboard", e.target.checked)} />
+              Offer to download a video link I copy
+            </label>
+            <p className="muted small">
+              Checked only when you switch to this app, and only for links to video sites and video files. Off by
+              default.
+            </p>
+          </div>
+        </div>
       </section>
 
       <section className="card settings">
@@ -113,6 +138,28 @@ export function SettingsView() {
               <option value="window">In a separate window</option>
             </select>
             <p className="muted small">Changing this closes the pages that are open.</p>
+          </div>
+        </div>
+        <div className="setting">
+          <label htmlFor="rh">History</label>
+          <div>
+            <label className="switch">
+              <input id="rh" type="checkbox" checked={draft.rememberHistory} onChange={(e) => set("rememberHistory", e.target.checked)} />
+              Remember pages I visit, for address suggestions and the History list
+            </label>
+            {confirmClear ? (
+              <div className="row" role="group" aria-label="Clear history">
+                <span className="small">Remove every page from the history? Bookmarks are kept.</span>
+                <button className="danger" autoFocus onClick={clearHistory}>Clear</button>
+                <button onClick={() => setConfirmClear(false)}>Cancel</button>
+              </div>
+            ) : (
+              <div className="row">
+                <button onClick={() => setConfirmClear(true)}>
+                  <Trash2 size={16} aria-hidden /> Clear history…
+                </button>
+              </div>
+            )}
           </div>
         </div>
         <div className="setting">

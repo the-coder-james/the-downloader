@@ -153,6 +153,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `cookies.rs` | Netscape `cookies.txt` export from the browser webview, or `--cookies-from-browser` |
 | `managed.rs` | Downloads, verifies (SHA-256), installs, updates and removes the app's own yt-dlp, ffmpeg/ffprobe and Deno (ADR-0007) |
 | `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
+| `places.rs` | Bookmarks and browsing history (`places.json`): visits, titles, filtered lists, address bar suggestions. Written by a background task a few seconds after a change, and on quit |
+| `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |
 | `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text |
 
 ## Commands and events
@@ -170,6 +172,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `browser_new_tab`, `browser_select_tab`, `browser_close_tab` | main | Tabs (embedded mode) |
 | `browser_set_layout` | main | Where the page slot is and whether the tab may show (UI → Rust, CSS px corrected for UI zoom) |
 | `browser_zoom`, `browser_open_external` | main | Per-tab zoom; open the page in the system browser |
+| `places_list`, `places_suggest` | main | Bookmarks and history (filtered by words), address bar suggestions |
+| `bookmark_add`, `bookmark_remove`, `history_remove`, `history_clear` | main | Edit bookmarks and history |
 | `list_detected`, `clear_detected` | main | Found media |
 | `blocker_status`, `update_filter_lists` | main | Shield status, list refresh |
 | `report_media` | **browser** | Detector reports: `stream`, `element`, `picked`, `drm`, `navigated` (pushState, same origin only) |
@@ -181,6 +185,8 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `media-detected` | `DetectedMedia` |
 | `media-picked` | `PickedVideo` |
 | `browser-state` | Mode, tabs (URL, title, loading, zoom), active tab |
+| `places-changed` | none: the UI re-reads what it shows |
+| `clipboard-link` | URL of a copied video link (only with the clipboard watcher on) |
 | `navigation-blocked` | URL, reason: `malware`, `popup`, `download` or `scheme` |
 | `blocker-status` | `BlockerStatus` (sent at most once a second, only on change) |
 | `drm-detected` | page URL, key system |
@@ -211,6 +217,7 @@ Missing values print as `NA`; byte counts can be floats. Both cases are handled 
 | Temporary cookies | `~/Library/Caches/dev.thedownloader.desktop/cookies/<uuid>.txt`, deleted after each run |
 | App's own tools | `…/dev.thedownloader.desktop/bin/` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`, `manifest.json`) |
 | Download history | `…/dev.thedownloader.desktop/history.json` (last 500) |
+| Bookmarks and browsing history | `…/dev.thedownloader.desktop/places.json` (up to 1,000 bookmarks and the last 2,000 pages) |
 | Logs | `~/Library/Logs/dev.thedownloader.desktop/The Downloader.log` (2 MB, 3 kept) |
 | Downloads | The folder chosen in Settings (defaults to the OS Downloads folder) |
 

@@ -47,6 +47,7 @@ The mock is only imported when `import.meta.env.DEV` is true and Tauri is absent
 ```sh
 TDL_DEV_OPEN="https://hlsjs.video-dev.org/demo/" npm run tauri dev                         # start on the Browser view with this page
 TDL_DEV_OPEN="https://hlsjs.video-dev.org/demo/" TDL_DEV_SCENARIO=tabs npm run tauri dev   # scripted tab test (src/dev/scenario.ts)
+TDL_DEV_OPEN="https://example.org/" TDL_DEV_SCENARIO=places npm run tauri dev                # history, bookmarks, suggestions
 ```
 
 The app log then shows each scenario step, each layout change and where each tab was placed ("tab-1 shown at 224,110 612x606"). Expected: the tab hides when the dialog opens or another view is shown, and comes back afterwards. These hooks are ignored in release builds.
@@ -93,13 +94,15 @@ The app log then shows each scenario step, each layout change and where each tab
 | Area | Tests |
 |---|---|
 | Media detector (`scripts/detector.test.mjs`) | Manifests via fetch and XHR (by Content-Type), segments skipped, de-duplication, cross-origin iframe relay, cosmetic CSS, Alt+Shift+D in a shadow root, hover button, pushState navigation |
-| UI accessibility (`scripts/a11y.mjs`) | axe-core on 7 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, toasts and live regions |
+| UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`) |
 | `ytdlp.rs` | Format selectors, probe parsing, DRM filtering, `--` separator, invalid format ids |
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection |
+| `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
+| `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
 | `errors.rs` | Advice for 11 real yt-dlp error lines; unknown errors pass through |
 | `state.rs` | Slot limiter: raising and lowering the limit while jobs wait |
 | `managed.rs` | Checksum parsing, checksum location, asset table for every OS/CPU, zip and tar.xz extraction (incl. path traversal); `real_tool_downloads` (ignored) runs the live sources |
@@ -140,6 +143,10 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] Ctrl/Cmd+T opens a tab; clicking tabs and arrow keys switch; Delete or Ctrl/Cmd+W closes one; resizing the window keeps the page in its slot (also on a HiDPI screen and with the UI zoomed).
 - [ ] Opening the pick dialog, or switching to another view, hides the page; returning shows it.
 - [ ] Settings → Browser → "In a separate window" closes the tabs; pages then open in their own window.
+- [ ] Visit a few pages → History lists them newest first; typing part of a title in the address bar suggests it (the page hides while the list is open); arrows and Enter open it.
+- [ ] The star (or Ctrl/Cmd+D) bookmarks the page; it appears under Bookmarks and on the start screen; quit and reopen → still there.
+- [ ] Settings → Browser → History off → new pages are not recorded; "Clear history…" → Clear empties the list, bookmarks stay.
+- [ ] Settings → Downloads → "Copied links" on → copy a YouTube or Vimeo video link in another app → switch back → "You copied a video link" → "Download it" shows its formats. Copying an article link offers nothing. On macOS, note whether the system asks for permission to read the clipboard.
 - [ ] On a page with an hls.js player (for example https://hlsjs.video-dev.org/demo/), play → "Found media" lists the `.m3u8` with an "HLS stream" badge.
 - [ ] Hover the video → "Download this video" appears → click → the main window comes forward with the dialog → a source shows formats → Download works.
 - [ ] A video inside a cross-origin iframe (an embedded player) → the button appears inside the iframe and the dialog lists the stream.
