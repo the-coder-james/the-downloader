@@ -122,6 +122,29 @@ export function SettingsView() {
           </div>
         </div>
         <div className="setting">
+          <label htmlFor="fn">File names</label>
+          <select id="fn" value={draft.fileNames} onChange={(e) => set("fileNames", e.target.value as Settings["fileNames"])}>
+            <option value="title-id">Title [id] — "Sunset timelapse [a1b2c3].mp4"</option>
+            <option value="title">Title only — "Sunset timelapse.mp4"</option>
+            <option value="uploader-title">Channel - title — "Example Studio - Sunset timelapse [a1b2c3].mp4"</option>
+            <option value="date-title">Date and title — "2026-12-24 Sunset timelapse [a1b2c3].mp4"</option>
+          </select>
+        </div>
+        <div className="setting">
+          <label htmlFor="rl">Speed limit</label>
+          <div>
+            <input id="rl" type="text" className="short" placeholder="No limit" value={draft.rateLimit} onChange={(e) => set("rateLimit", e.target.value)} />
+            <p className="muted small">Per download, in bytes per second: 500K, 2M, 1.5M. Leave empty for no limit.</p>
+          </div>
+        </div>
+        <div className="setting">
+          <label htmlFor="px">Proxy for downloads</label>
+          <div>
+            <input id="px" type="url" placeholder="None" value={draft.downloadProxy} onChange={(e) => set("downloadProxy", e.target.value)} />
+            <p className="muted small">For yt-dlp's downloads: http://, https:// or socks5:// with a host and port. The built-in browser is not affected.</p>
+          </div>
+        </div>
+        <div className="setting">
           <label htmlFor="mc">Downloads at the same time</label>
           <input id="mc" type="number" min={1} max={8} value={draft.maxConcurrent} onChange={(e) => set("maxConcurrent", Number(e.target.value))} />
         </div>

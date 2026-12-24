@@ -143,7 +143,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `state.rs` | `AppState`: settings, jobs, download slots (`Slots`, a limiter whose size can change at run time), found media, blocker, proxy port, page info |
 | `settings.rs` | `Settings` (camelCase JSON in the app config folder), `sanitize()` |
 | `tools.rs` | Finding yt-dlp, ffmpeg and deno (custom path → app's copy → `PATH` → known folders), versions, child `PATH`, process groups and stopping a whole process tree |
-| `ytdlp.rs` | Probe (`-J --flat-playlist` → `ProbeResult`: formats, subtitles, audio languages, or a playlist's entries; DRM filtering), format selectors (with an audio language), download arguments, templates |
+| `ytdlp.rs` | Download options: file-name presets (`output_template`), `--download-sections`, H.264 preference/conversion, `--limit-rate`, `--proxy`. Probe (`-J --flat-playlist` → `ProbeResult`: formats, subtitles, audio languages, or a playlist's entries; DRM filtering), format selectors (with an audio language), download arguments, templates |
 | `jobs.rs` | Job lifecycle, progress parsing (`TDLP|…`), cancel or stop-and-save (live), part 1/2 tracking, saving recordings, error capture, playlist batches and their folder names |
 | `browser.rs` | Tabs and the browser window: webview builder (proxy, profile, init script, navigation/pop-up/download policies), tab state, placement over the UI slot, zoom, SPA navigation |
 | `detect.rs` | `MediaReport` validation, `classify()` (hls/dash/mss/video/audio, segments skipped), ranking, "picked" payloads |

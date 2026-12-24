@@ -17,11 +17,25 @@ function useNow(on: boolean): number {
   return now;
 }
 
+/** "in 15 min", "in 2 h 5 min", "in 3 days". */
+function untilText(ms: number): string {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 60) return `in ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `in ${h} h${min % 60 ? ` ${min % 60} min` : ""}`;
+  return `in ${Math.round(h / 24)} days`;
+}
+
 const recording = (j: JobInfo) => (j.live || !!j.player) && j.status === "downloading";
 
 function statusLine(j: JobInfo, now: number): string {
   switch (j.status) {
     case "queued":
+      if (j.startAt && j.startAt > now) {
+        const at = new Date(j.startAt);
+        const sameDay = at.toDateString() === new Date(now).toDateString();
+        return `Starts ${sameDay ? "at" : "on"} ${at.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { dateStyle: "medium", timeStyle: "short" })} (${untilText(j.startAt - now)})`;
+      }
       return "Waiting for a free slot";
     case "downloading": {
       if (j.blob) {

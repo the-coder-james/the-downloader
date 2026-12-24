@@ -29,6 +29,9 @@ const settings: Settings = {
   dnsOverHttps: "off",
   safeBrowsing: false,
   scriptlets: false,
+  rateLimit: "",
+  downloadProxy: "",
+  fileNames: "title-id",
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -41,6 +44,7 @@ const detected: DetectedMedia[] = [
 const jobs: JobInfo[] = [
   { id: "j1", url: page, referer: null, formatId: "hls-1080", formatNeedsAudio: false, errorDetail: null, title: "Sunset timelapse over the bay", thumbnail: null, quality: "1080", status: "downloading", progress: 42.5, downloadedBytes: 98_000_000, totalBytes: 230_000_000, speed: 6_400_000, eta: 21, part: 1, stage: null, filePath: null, error: null, createdAt: now - 10_000, finishedAt: null, live: false, recordingSince: null },
   { id: "j0", url: "https://live.example.com/stream", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "City webcam (live)", thumbnail: null, quality: "best", status: "downloading", progress: 0, downloadedBytes: 48_300_000, totalBytes: null, speed: null, eta: null, part: 1, stage: "Recording", filePath: null, error: null, createdAt: now - 400_000, finishedAt: null, live: true, recordingSince: now - 395_000 },
+  { id: "j5", url: "https://example.org/concert", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Live concert replay", thumbnail: null, quality: "1080", status: "queued", progress: 0, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 0, stage: null, filePath: null, error: null, createdAt: now - 1000, finishedAt: null, live: false, recordingSince: null, startAt: now + 2 * 3600_000 },
   { id: "j2", url: "https://example.org/talk", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Conference talk: building fast desktop apps", thumbnail: null, quality: "best", status: "processing", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 2, stage: "Joining video and audio", filePath: null, error: null, createdAt: now - 60_000, finishedAt: null , live: false, recordingSince: null },
   { id: "j3", url: "https://example.org/clip", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: null, title: "Short clip", thumbnail: null, quality: "720", status: "done", progress: 100, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: "/Users/you/Downloads/Short clip [abc].mp4", error: null, createdAt: now - 120_000, finishedAt: now - 90_000 , live: false, recordingSince: null },
   { id: "j4", url: "https://example.org/private", referer: null, formatId: null, formatNeedsAudio: null, errorDetail: "[generic] private: Unable to download webpage: HTTP Error 403: Forbidden", title: "Members-only stream", thumbnail: null, quality: "best", status: "error", progress: 3, downloadedBytes: null, totalBytes: null, speed: null, eta: null, part: 1, stage: null, filePath: null, error: "The site refused the download (403). The link may have expired or may need a sign-in: open the page again, play the video, and retry.", createdAt: now - 200_000, finishedAt: now - 190_000 , live: false, recordingSince: null },

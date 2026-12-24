@@ -121,3 +121,11 @@ export function languageName(code: string): string {
   }
   return original ? `${name} (original)` : name;
 }
+
+/** "1:30" → 90, "1:02:03" → 3723, "45" → 45, "" → null; NaN for nonsense. */
+export function parseTime(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(t)) return NaN;
+  return t.split(":").reduce((acc, part) => acc * 60 + Number(part), 0);
+}

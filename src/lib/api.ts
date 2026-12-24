@@ -37,6 +37,11 @@ export interface Settings {
   safeBrowsing: boolean;
   /** Run uBlock-style scriptlets from the ad lists (macOS). */
   scriptlets: boolean;
+  /** yt-dlp --limit-rate ("2M"); empty for none. */
+  rateLimit: string;
+  /** Proxy for downloads; empty for none. */
+  downloadProxy: string;
+  fileNames: "title-id" | "title" | "uploader-title" | "date-title";
 }
 
 export interface BrowserTarget {
@@ -177,6 +182,8 @@ export interface JobInfo {
   blob?: boolean;
   /** Recorded from the player: can't be retried. */
   player?: boolean;
+  /** Waiting to start at this time (ms). */
+  startAt?: number | null;
 }
 
 export interface DownloadRequest {
@@ -195,6 +202,12 @@ export interface DownloadRequest {
   liveFromStart?: boolean;
   /** "nre" to use the optional N_m3u8DL-RE engine instead of yt-dlp. */
   engine?: "nre";
+  /** Keep only this part, in seconds. */
+  trimStart?: number | null;
+  trimEnd?: number | null;
+  compat?: "prefer-h264" | "convert-h264" | null;
+  /** Start at this time (ms since 1970). */
+  startAt?: number | null;
 }
 
 export type MediaKind = "hls" | "dash" | "mss" | "video" | "audio";

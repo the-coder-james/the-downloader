@@ -23,8 +23,11 @@ pub fn load(app: &AppHandle) -> Vec<JobInfo> {
         log::warn!("history.json could not be read, starting empty: {e}");
         vec![]
     });
+    let now = crate::state::now_ms();
     for j in &mut jobs {
-        if !j.is_finished() {
+        // A download scheduled for later keeps waiting (lib.rs starts it again).
+        let scheduled = j.status == JobStatus::Queued && j.start_at.is_some_and(|t| t > now);
+        if !j.is_finished() && !scheduled {
             j.status = JobStatus::Error;
             j.error = Some("Stopped when the app closed. Retry to start it again.".into());
             j.speed = None;

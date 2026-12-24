@@ -435,3 +435,11 @@ button.small-btn { padding: 5px 10px; font-size: 12.5px; }
 /* ---------- phase 4: filter list choice ---------- */
 .list-choices { display: flex; flex-direction: column; gap: 2px; }
 .list-choices .switch { padding-top: 6px; }
+
+/* ---------- phase 6: download options ---------- */
+.more-options { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); align-self: stretch; }
+.opt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.opt-label { width: 84px; font-size: 13px; color: var(--text-muted); }
+.opt-row input[type="text"] { width: 110px; }
+.opt-row input[type="datetime-local"] { font: inherit; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; }
+input.short { width: 140px; }

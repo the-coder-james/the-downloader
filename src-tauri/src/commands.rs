@@ -603,6 +603,10 @@ pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_u
         subfolder: None,
         live_from_start: false,
         engine: None,
+        trim_start: None,
+        trim_end: None,
+        compat: None,
+        start_at: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.blob = true;
@@ -905,6 +909,10 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
         subfolder: None,
         live_from_start: false,
         engine: None,
+        trim_start: None,
+        trim_end: None,
+        compat: None,
+        start_at: None,
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.player = true;

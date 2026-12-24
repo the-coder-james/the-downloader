@@ -51,6 +51,27 @@ pub struct Settings {
     pub safe_browsing: bool,
     /// Run uBlock-style scriptlets from the ad lists (scriptlets.rs).
     pub scriptlets: bool,
+    /// yt-dlp --limit-rate, e.g. "2M" (bytes/s); empty for no limit.
+    pub rate_limit: String,
+    /// yt-dlp --proxy for downloads (http, https, socks5); empty for none.
+    pub download_proxy: String,
+    /// File name pattern: "title-id", "title", "uploader-title" or "date-title".
+    pub file_names: String,
+}
+
+pub const FILE_NAMES: &[&str] = &["title-id", "title", "uploader-title", "date-title"];
+
+/// "500K", "2M", "1.5M", "1G" (bytes per second).
+pub fn valid_rate(r: &str) -> bool {
+    let r = r.trim();
+    let digits = r.trim_end_matches(['K', 'M', 'G', 'k', 'm', 'g']);
+    !digits.is_empty() && digits.len() + 1 >= r.len() && digits.parse::<f64>().is_ok_and(|v| v > 0.0 && v < 1e6)
+}
+
+/// A proxy address yt-dlp accepts: http, https, socks4, socks5 or socks5h, with a host.
+pub fn valid_proxy(p: &str) -> bool {
+    url::Url::parse(p.trim())
+        .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "socks4" | "socks5" | "socks5h") && u.host_str().is_some())
 }
 
 impl Default for Settings {
@@ -80,6 +101,9 @@ impl Default for Settings {
             dns_over_https: "off".into(),
             safe_browsing: false,
             scriptlets: false,
+            rate_limit: String::new(),
+            download_proxy: String::new(),
+            file_names: "title-id".into(),
         }
     }
 }
@@ -104,6 +128,17 @@ impl Settings {
             self.browser_mode = d.browser_mode;
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
+        self.rate_limit = self.rate_limit.trim().to_string();
+        if !self.rate_limit.is_empty() && !valid_rate(&self.rate_limit) {
+            self.rate_limit.clear();
+        }
+        self.download_proxy = self.download_proxy.trim().to_string();
+        if !self.download_proxy.is_empty() && !valid_proxy(&self.download_proxy) {
+            self.download_proxy.clear();
+        }
+        if !FILE_NAMES.contains(&self.file_names.as_str()) {
+            self.file_names = d.file_names.clone();
+        }
         if self.dns_over_https != "off" && !crate::doh::provider_ids().contains(&self.dns_over_https.as_str()) {
             self.dns_over_https = "off".into();
         }
@@ -155,4 +190,33 @@ pub fn save(app: &AppHandle, s: &Settings) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_rates_and_proxies() {
+        for ok in ["500K", "2M", "1.5M", "1G", "800000", "2m"] {
+            assert!(valid_rate(ok), "{ok}");
+        }
+        for bad in ["", "M", "-2M", "2MB", "2M; rm -rf ~", "0", "abc"] {
+            assert!(!valid_rate(bad), "{bad}");
+        }
+        for ok in ["http://proxy.local:3128", "socks5://127.0.0.1:9050", "socks5h://user:pw@host:1080"] {
+            assert!(valid_proxy(ok), "{ok}");
+        }
+        for bad in ["", "proxy:3128", "file:///etc/passwd", "ftp://x", "http://"] {
+            assert!(!valid_proxy(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sanitize_drops_bad_values() {
+        let mut s = Settings { rate_limit: "fast".into(), download_proxy: "nope".into(), file_names: "../x".into(), ..Settings::default() };
+        s.sanitize();
+        assert!(s.rate_limit.is_empty() && s.download_proxy.is_empty());
+        assert_eq!(s.file_names, "title-id");
+    }
 }

@@ -120,7 +120,19 @@ Original plan:
 - Native messaging host (installed by the app) to send "download this" with the page URL, stream URL, referer and, if the user allows it, cookies for that site.
 - Lets people use their existing sessions and browser without switching to the built-in one.
 
-## Phase 6: polish and growth (≈ 4 weeks)
+## Phase 6: polish and growth (≈ 4 weeks), in progress
+
+Status as of 2026-12-24, on branch `phase-6`:
+
+| Work | Status |
+|---|---|
+| Download options in Settings: speed limit (`--limit-rate`), proxy for downloads (`--proxy`), file-name patterns (fixed presets, no folders) | ✅ Built. Checked with the real yt-dlp on a public stream (all four name patterns) |
+| Per download ("More options"): keep only a part (`--download-sections`), "plays on" most devices (prefer H.264/AAC) or old devices (convert to H.264/AAC), start at a set time | ✅ Built. Real-app check: a scheduled, trimmed download ran on time (2 s kept of 1–3 s); a second one survived an app restart and started on time |
+| Auto-update (signed) | ⏳ Needs decisions: the GitHub repository updates come from, and where the signing key is kept |
+| Localisation and right-to-left | ⏳ To do |
+| Opt-in crash reports | ⏳ Needs a decision: where reports go |
+
+Original plan:
 
 - Auto-update with `tauri-plugin-updater` (signed updates).
 - Localisation (i18n) and right-to-left layout.

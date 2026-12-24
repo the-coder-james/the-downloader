@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Captions, Download, Film, Music, Radio, TriangleAlert } from "lucide-react";
 import { api, errorText, type FormatInfo, type ProbeResult, type Quality } from "../lib/api";
-import { PRESETS, bytes, duration, formatLabel, languageName } from "../lib/format";
+import { PRESETS, bytes, duration, formatLabel, languageName, parseTime } from "../lib/format";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
 import { PlaylistCard } from "./PlaylistCard";
@@ -29,6 +29,22 @@ function VideoCard({ result, onQueued }: Props) {
   const [subs, setSubs] = useState<string[]>([]);
   const [audioLang, setAudioLang] = useState<string>("");
   const [fromStart, setFromStart] = useState(false);
+  // ?more opens it (preview and accessibility checks).
+  const [moreOpen, setMoreOpen] = useState(() => new URLSearchParams(location.search).has("more"));
+  const [trimFrom, setTrimFrom] = useState("");
+  const [trimTo, setTrimTo] = useState("");
+  const [compat, setCompat] = useState<"" | "prefer-h264" | "convert-h264">("");
+  const [startAt, setStartAt] = useState("");
+  const from = parseTime(trimFrom);
+  const to = parseTime(trimTo);
+  const trimError =
+    Number.isNaN(from) || Number.isNaN(to)
+      ? "Use times like 1:30 or 1:02:03"
+      : from != null && to != null && to <= from
+        ? "The end must come after the start"
+        : null;
+  const startMs = startAt ? new Date(startAt).getTime() : null;
+  const startError = startMs != null && (Number.isNaN(startMs) || startMs <= Date.now()) ? "Choose a time in the future" : null;
 
   const manualSubs = result.subtitles.filter((t) => !t.auto);
   const autoSubs = result.subtitles.filter((t) => t.auto);
@@ -62,6 +78,10 @@ function VideoCard({ result, onQueued }: Props) {
         subtitles: subs,
         audioLanguage: audioLang || null,
         liveFromStart: result.liveFromStart && fromStart,
+        trimStart: from,
+        trimEnd: to,
+        compat: compat || null,
+        startAt: startMs,
       });
       notify({
         kind: "info",
@@ -210,6 +230,42 @@ function VideoCard({ result, onQueued }: Props) {
         </div>
       )}
 
+      {!result.isLive && (
+        <div className="field">
+          <button className="link" onClick={() => setMoreOpen((v) => !v)} aria-expanded={moreOpen}>
+            {moreOpen ? "Fewer options" : "More options"}
+          </button>
+          {moreOpen && (
+            <div className="more-options">
+              <div className="opt-row" role="group" aria-labelledby="trim-label">
+                <span id="trim-label" className="opt-label">Keep only</span>
+                <label className="sr-only" htmlFor="trim-from">From</label>
+                <input id="trim-from" type="text" inputMode="numeric" placeholder="from 0:00" value={trimFrom} onChange={(e) => setTrimFrom(e.target.value)} />
+                <span className="muted" aria-hidden>–</span>
+                <label className="sr-only" htmlFor="trim-to">To</label>
+                <input id="trim-to" type="text" inputMode="numeric" placeholder={`to ${result.duration ? duration(result.duration) : "the end"}`} value={trimTo} onChange={(e) => setTrimTo(e.target.value)} />
+              </div>
+              {trimError && <p className="small bad">{trimError}</p>}
+              <div className="opt-row">
+                <label className="opt-label" htmlFor="compat">Plays on</label>
+                <select id="compat" className="inline" value={compat} onChange={(e) => setCompat(e.target.value as typeof compat)}>
+                  <option value="">Any player (best quality)</option>
+                  <option value="prefer-h264">Most devices (prefer H.264, no converting)</option>
+                  <option value="convert-h264">Old devices and TVs (convert to H.264 if needed, slower)</option>
+                </select>
+              </div>
+              <div className="opt-row">
+                <label className="opt-label" htmlFor="start-at">Start at</label>
+                <input id="start-at" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+                {startAt && <button className="link small" onClick={() => setStartAt("")}>Now instead</button>}
+              </div>
+              {startError && <p className="small bad">{startError}</p>}
+              <p className="muted small">Trimming cuts at the nearest keyframes, so the part kept can start a moment early.</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {result.formats.length > 1 && (
         <div className="field">
           <button className="link" onClick={() => setShowFormats((v) => !v)} aria-expanded={showFormats}>
@@ -245,8 +301,8 @@ function VideoCard({ result, onQueued }: Props) {
           {selected ? ` · format ${selected.id}` : ""}
           {subs.length ? ` · ${subs.length} subtitle${subs.length > 1 ? "s" : ""}` : ""}
         </span>
-        <button className="primary" onClick={download} disabled={busy}>
-          <Download size={16} /> Download
+        <button className="primary" onClick={download} disabled={busy || !!trimError || !!startError}>
+          <Download size={16} /> {startMs ? "Schedule" : "Download"}
         </button>
       </div>
     </div>

@@ -420,3 +420,30 @@ export async function runSafeBrowsingScenario() {
     step("done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=schedule TDL_DEV_DIR=<folder> TDL_DEV_OPEN=<a small video
+ * file's address>: schedules one download in 8 s (trimmed, prefer H.264) and
+ * one in 75 s, waits for the first. The second is left scheduled, to check
+ * it survives a restart. The download folder setting is left on <folder>:
+ * the test restores the settings file itself.
+ */
+export async function runScheduleScenario(fileUrl: string, dir: string) {
+  const step = (s: string) => debugLog(`schedule: ${s}`);
+  try {
+    const before = useApp.getState().settings ?? (await api.getSettings());
+    await api.saveSettings({ ...before, downloadDir: dir });
+    const a = await api.startDownload({ url: fileUrl, title: "Scheduled soon", quality: "best", startAt: Date.now() + 8000, trimStart: 1, trimEnd: 3, compat: "prefer-h264" });
+    const b = await api.startDownload({ url: fileUrl, title: "Scheduled later", quality: "best", startAt: Date.now() + 75_000 });
+    step(`A ${a.id} status=${a.status} startsIn=${Math.round(((a.startAt ?? 0) - Date.now()) / 1000)}s; B ${b.id} startsIn=${Math.round(((b.startAt ?? 0) - Date.now()) / 1000)}s`);
+    useApp.setState((s) => ({ jobs: { ...s.jobs, [a.id]: a, [b.id]: b } }));
+    for (let t = 0; t < 120 && !["done", "error"].includes(useApp.getState().jobs[a.id]?.status ?? ""); t++) await wait(500);
+    const ja = useApp.getState().jobs[a.id];
+    step(`A: status=${ja?.status} file=${ja?.filePath ?? ""} error=${ja?.error ?? ""}`);
+    step(`B: status=${useApp.getState().jobs[b.id]?.status}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    step("done");
+  }
+}

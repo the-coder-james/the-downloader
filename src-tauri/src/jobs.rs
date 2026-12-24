@@ -42,6 +42,17 @@ pub struct DownloadRequest {
     /// "nre" to use the optional N_m3u8DL-RE engine; otherwise yt-dlp.
     #[serde(default)]
     pub engine: Option<String>,
+    /// Keep only this part of the video, in seconds from the start.
+    #[serde(default)]
+    pub trim_start: Option<f64>,
+    #[serde(default)]
+    pub trim_end: Option<f64>,
+    /// "prefer-h264" or "convert-h264": for players that need H.264/AAC.
+    #[serde(default)]
+    pub compat: Option<String>,
+    /// Wait until this time (ms since 1970) before starting.
+    #[serde(default)]
+    pub start_at: Option<u64>,
 }
 
 /// Turns a playlist title into a safe folder name: one path component, no
@@ -94,6 +105,14 @@ pub struct JobInfo {
     pub live_from_start: bool,
     #[serde(default)]
     pub engine: Option<String>,
+    #[serde(default)]
+    pub trim_start: Option<f64>,
+    #[serde(default)]
+    pub trim_end: Option<f64>,
+    #[serde(default)]
+    pub compat: Option<String>,
+    #[serde(default)]
+    pub start_at: Option<u64>,
     /// A live stream: recorded until stopped.
     #[serde(default)]
     pub live: bool,
@@ -141,6 +160,10 @@ impl JobInfo {
             subfolder: req.subfolder.clone(),
             live_from_start: req.live_from_start,
             engine: req.engine.clone(),
+            trim_start: req.trim_start,
+            trim_end: req.trim_end,
+            compat: req.compat.clone(),
+            start_at: req.start_at,
             live: false,
             recording_since: None,
             blob: false,
@@ -183,6 +206,11 @@ impl JobInfo {
             subfolder: self.subfolder.clone(),
             live_from_start: self.live_from_start,
             engine: self.engine.clone(),
+            trim_start: self.trim_start,
+            trim_end: self.trim_end,
+            compat: self.compat.clone(),
+            // A retry starts now.
+            start_at: None,
         }
     }
 
@@ -232,6 +260,18 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     request.thumbnail = request.thumbnail.as_deref().and_then(detect::clean_url).map(|u| u.to_string());
     request.subfolder = request.subfolder.as_deref().and_then(folder_name);
     request.engine = request.engine.filter(|e| e == "nre");
+    request.compat = request.compat.filter(|c| matches!(c.as_str(), "prefer-h264" | "convert-h264"));
+    let ok_time = |t: &f64| t.is_finite() && *t >= 0.0 && *t < 7.0 * 24.0 * 3600.0;
+    request.trim_start = request.trim_start.filter(ok_time);
+    request.trim_end = request.trim_end.filter(ok_time);
+    if let (Some(a), Some(b)) = (request.trim_start, request.trim_end) {
+        if b <= a {
+            return Err("The end of the part to keep must come after its start".into());
+        }
+    }
+    // Only future times, at most 30 days ahead.
+    let now = now_ms();
+    request.start_at = request.start_at.filter(|t| *t > now && *t < now + 30 * 24 * 3600 * 1000);
     if let Some(q) = &request.quality {
         if !crate::settings::QUALITIES.contains(&q.as_str()) {
             request.quality = None;
@@ -247,6 +287,21 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     emit(app, &info);
     tauri::async_runtime::spawn(run(app.clone(), id, request, rx));
     Ok(info)
+}
+
+/// Starts again a scheduled download saved before the app quit.
+pub fn resume_scheduled(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let (tx, rx) = oneshot::channel();
+    let request = {
+        let mut jobs = state.jobs.lock().unwrap();
+        let Some(job) = jobs.get_mut(id) else { return };
+        job.cancel = Some(tx);
+        let mut r = job.info.request();
+        r.start_at = job.info.start_at;
+        r
+    };
+    tauri::async_runtime::spawn(run(app.clone(), id.to_string(), request, rx));
 }
 
 fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) -> Option<JobInfo> {
@@ -597,6 +652,23 @@ pub fn parse_progress(line: &str) -> Option<Progress> {
 /// Runs one job to the end. Waits for a free download slot first.
 pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: oneshot::Receiver<Stop>) {
     let state = app.state::<AppState>();
+    // Scheduled: wait for the time (cancel still works).
+    if let Some(at) = req.start_at {
+        let wait = Duration::from_millis(at.saturating_sub(now_ms()));
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = &mut cancel => {
+                set(&app, &id, |j| {
+                    j.status = JobStatus::Cancelled;
+                    j.finished_at = Some(now_ms());
+                });
+                history::save(&app);
+                return;
+            }
+        }
+        set(&app, &id, |j| j.start_at = None);
+        history::save(&app);
+    }
     let slots = state.slots.clone();
     let slot = tokio::select! {
         g = slots.acquire() => Some(g),

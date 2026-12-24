@@ -139,6 +139,20 @@ pub fn run() {
                 commands::set_up_scriptlets(&handle, true);
             }
 
+            // Downloads scheduled for later, saved before the app quit.
+            let scheduled: Vec<String> = app
+                .state::<AppState>()
+                .jobs
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|j| !j.info.is_finished() && j.info.start_at.is_some())
+                .map(|j| j.info.id.clone())
+                .collect();
+            for id in scheduled {
+                jobs::resume_scheduled(&handle, &id);
+            }
+
             // The browser extension's connector talks to this (companion.rs).
             if let Ok(dir) = app.path().app_data_dir() {
                 let app_handle = handle.clone();

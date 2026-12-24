@@ -58,6 +58,9 @@ TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=cblock npm run tauri dev
   # with a local page that loads /js/flyad.js and /js/normal.js and writes the result in its title (macOS)
 TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=danger TDL_DEV_ARG="http://<a domain on the URLhaus list>/" npm run tauri dev
 TDL_DEV_OPEN="http://127.0.0.1:1/" TDL_DEV_SCENARIO=lists npm run tauri dev               # switch two optional lists on and off
+TDL_DEV_OPEN="http://127.0.0.1:8765/clip.mp4" TDL_DEV_SCENARIO=schedule TDL_DEV_DIR=/tmp/tdl-sched npm run tauri dev
+  # schedules a trimmed download in 8 s and another in 75 s; restart the app to check the second still starts
+  # (it leaves the download folder on TDL_DEV_DIR: back up settings.json first)
 TDL_DEV_OPEN="https://example.com/" TDL_DEV_SCENARIO=doh npm run tauri dev                 # load a page with DNS-over-HTTPS (Cloudflare)
 TDL_DEV_OPEN="http://127.0.0.1:8769/" TDL_DEV_SCENARIO=scriptlets \
   TDL_DEV_RULES='127.0.0.1##+js(set-constant, tdlFlag, true)' npm run tauri dev
@@ -116,7 +119,7 @@ The app log then shows each scenario step, each layout change and where each tab
 | UI accessibility (`scripts/a11y.mjs`) | axe-core on 10 screens × dark/light × wide/narrow; keyboard checks for the radio groups, dialog focus, tab list, address suggestions (combobox), toasts and live regions |
 | `detect.rs` | URL/MIME classification, segment skipping, non-http rejection, de-duplication |
 | `jobs.rs` | Progress line parsing (bytes, estimates, fragments, floats, `NA`), subtitle lines, playlist folder names, free file names; with ffmpeg installed, saving a cut-off MPEG-TS recording as MP4; on Unix, stopping a process also stops its children |
-| `ytdlp.rs` | Format selectors (also with an audio language), probe parsing, DRM filtering, subtitles and audio languages, flat playlists, `--` separator, invalid format ids and language codes, subtitle and subfolder arguments |
+| `ytdlp.rs` | Download options become arguments (and bad values never do), sections and name presets (no folders). Format selectors (also with an audio language), probe parsing, DRM filtering, subtitles and audio languages, flat playlists, `--` separator, invalid format ids and language codes, subtitle and subfolder arguments |
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
 | `browser.rs` | Address bar input, app-origin detection, the "Dangerous site blocked" page (escaped, self-contained) |
@@ -194,6 +197,8 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] Settings → Protection → Google Safe Browsing → paste a real key → Save key → "A key is saved…". Visit https://testsafebrowsing.appspot.com/s/phishing.html → "Dangerous site blocked … Advisory provided by Google". Remove key → the switch turns off.
 - [ ] macOS: Anti-adblock fixes on (with "uBlock filters") → status "ready (N scriptlets)"; a site with an anti-adblock wall no longer shows it.
 - [ ] Settings → Browser extension → Connect (Chrome) → load `extension/` unpacked → on a video page, the badge counts streams → popup "Connected to The Downloader" → Send → the pick dialog opens in the app. Repeat with Firefox (`npm run build:extension`, Load Temporary Add-on), Edge and Brave. Quit the app, Send again → it starts.
+- [ ] Link → a video → More options → keep 1:00–1:30, "Most devices", Start at in 2 minutes → "Schedule" → Downloads shows "Starts at …" → quit and reopen → it still starts on time → a 30-second H.264 file.
+- [ ] Settings → Speed limit 500K → a download stays near 500 KB/s. File names → "Channel - title" → the next file is named so.
 - [ ] A known malware address → the tab shows "Dangerous site blocked" with the address; Back returns.
 - [ ] Settings → Protection → tick "uBlock filters" and a regional list → Save → they show as downloaded a moment later.
 - [ ] "Allow ads on this site" → reload → ad count for that site stops rising.

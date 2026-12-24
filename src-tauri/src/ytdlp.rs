@@ -9,7 +9,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::jobs::DownloadRequest;
-use crate::settings::Settings;
+use crate::settings::{valid_proxy, valid_rate, Settings};
 use crate::state::AppState;
 use crate::{cookies, detect, tools};
 
@@ -23,8 +23,29 @@ pub const MAX_PLAYLIST: usize = 500;
 /// Machine-readable progress lines. Missing values come out as "NA".
 const PROGRESS_TEMPLATE: &str = "download:TDLP|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(info.format_id)s|%(info.ext)s";
 const POSTPROCESS_TEMPLATE: &str = "postprocess:TDLPP|%(progress.status)s|%(progress.postprocessor)s";
-/// "video" when the title is empty (see the --replace-in-metadata below).
-const OUTPUT_TEMPLATE: &str = "%(title|video).180B [%(id)s].%(ext)s";
+/// The output file name for a pattern (Settings → Downloads). Fixed patterns,
+/// no "/" in any of them, so a name can't leave the download folder. "video"
+/// stands in for an empty title (see the --replace-in-metadata below).
+pub fn output_template(pattern: &str) -> &'static str {
+    match pattern {
+        "title" => "%(title|video).180B.%(ext)s",
+        "uploader-title" => "%(uploader,channel|Unknown).60B - %(title|video).150B [%(id)s].%(ext)s",
+        "date-title" => "%(upload_date>%Y-%m-%d|)s %(title|video).160B [%(id)s].%(ext)s",
+        _ => "%(title|video).180B [%(id)s].%(ext)s",
+    }
+}
+
+/// "*90-150.5": the part of the video to keep, for --download-sections.
+pub fn section(start: Option<f64>, end: Option<f64>) -> Option<String> {
+    let fmt = |t: f64| {
+        let s = format!("{t:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    match (start, end) {
+        (None, None) => None,
+        (s, e) => Some(format!("*{}-{}", s.map(fmt).unwrap_or_else(|| "0".into()), e.map(fmt).unwrap_or_else(|| "inf".into()))),
+    }
+}
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -471,7 +492,7 @@ pub fn download_args(s: &Settings, req: &DownloadRequest, cookie_args: Vec<Strin
             None => s.download_dir.clone(),
         },
         "-o".into(),
-        OUTPUT_TEMPLATE.into(),
+        output_template(&s.file_names).into(),
         "--newline".into(),
         "--progress".into(),
         "--progress-template".into(),
@@ -511,6 +532,31 @@ pub fn download_args(s: &Settings, req: &DownloadRequest, cookie_args: Vec<Strin
     }
     if req.live_from_start {
         args.push("--live-from-start".into());
+    }
+    if let Some(sec) = section(req.trim_start, req.trim_end) {
+        args.extend(["--download-sections".into(), sec]);
+    }
+    if !audio_only {
+        match req.compat.as_deref() {
+            // Prefer H.264 video and AAC audio (no re-encoding).
+            Some("prefer-h264") => args.extend(["-S".into(), "vcodec:h264,res,acodec:aac".into()]),
+            // Prefer them, and convert to H.264/AAC MP4 when the best is something else.
+            Some("convert-h264") => args.extend([
+                "-S".into(),
+                "vcodec:h264,res,acodec:aac".into(),
+                "--recode-video".into(),
+                "mp4".into(),
+                "--postprocessor-args".into(),
+                "VideoConvertor:-c:v libx264 -preset veryfast -crf 22 -c:a aac -b:a 160k".into(),
+            ]),
+            _ => {}
+        }
+    }
+    if valid_rate(&s.rate_limit) {
+        args.extend(["--limit-rate".into(), s.rate_limit.trim().to_string()]);
+    }
+    if valid_proxy(&s.download_proxy) {
+        args.extend(["--proxy".into(), s.download_proxy.trim().to_string()]);
     }
     if !subs.is_empty() {
         // Normal subtitles win over automatic captions for the same language.
@@ -643,6 +689,10 @@ mod tests {
             subfolder: None,
             live_from_start: false,
             engine: None,
+            trim_start: None,
+            trim_end: None,
+            compat: None,
+            start_at: None,
         }
     }
 
@@ -751,6 +801,51 @@ mod tests {
     }
 
     #[test]
+    fn download_options_become_arguments() {
+        let mut s = Settings { download_dir: "/tmp/dl".into(), ..Settings::default() };
+        let mut req = request("https://v.test/1");
+        // Defaults: none of the options.
+        let a = download_args(&s, &req, vec![]);
+        for flag in ["--download-sections", "--limit-rate", "--proxy", "-S", "--recode-video"] {
+            assert!(!a.contains(&flag.to_string()), "{flag} only when asked");
+        }
+        assert_eq!(after(&a, "-o"), Some("%(title|video).180B [%(id)s].%(ext)s"));
+
+        req.trim_start = Some(90.0);
+        req.trim_end = Some(150.5);
+        req.compat = Some("convert-h264".into());
+        s.rate_limit = "2M".into();
+        s.download_proxy = "socks5://127.0.0.1:9050".into();
+        s.file_names = "uploader-title".into();
+        let a = download_args(&s, &req, vec![]);
+        assert_eq!(after(&a, "--download-sections"), Some("*90-150.5"));
+        assert_eq!(after(&a, "-S"), Some("vcodec:h264,res,acodec:aac"));
+        assert_eq!(after(&a, "--recode-video"), Some("mp4"));
+        assert_eq!(after(&a, "--limit-rate"), Some("2M"));
+        assert_eq!(after(&a, "--proxy"), Some("socks5://127.0.0.1:9050"));
+        assert!(after(&a, "-o").unwrap().starts_with("%(uploader,channel|Unknown)"));
+        // Options stay before the "--" that ends them.
+        let sep = a.iter().position(|x| x == "--").unwrap();
+        assert!(a.iter().position(|x| x == "--proxy").unwrap() < sep);
+
+        // Bad values are ignored, never passed.
+        s.rate_limit = "2M; rm -rf".into();
+        s.download_proxy = "file:///etc/passwd".into();
+        let a = download_args(&s, &req, vec![]);
+        assert!(!a.contains(&"--limit-rate".to_string()) && !a.contains(&"--proxy".to_string()));
+    }
+
+    #[test]
+    fn sections_and_templates() {
+        assert_eq!(section(None, None), None);
+        assert_eq!(section(Some(5.0), None).as_deref(), Some("*5-inf"));
+        assert_eq!(section(None, Some(60.25)).as_deref(), Some("*0-60.25"));
+        for p in crate::settings::FILE_NAMES {
+            assert!(!output_template(p).contains('/'), "{p}: no folders in names");
+        }
+    }
+
+    #[test]
     fn drm_only_is_an_error() {
         let j = json!({"title": "X", "formats": [{"format_id": "a", "has_drm": true}]});
         assert!(parse_probe(&j, "https://x.com/", None).unwrap_err().contains("DRM"));
@@ -772,6 +867,10 @@ mod tests {
             subfolder: None,
             live_from_start: false,
             engine: None,
+            trim_start: None,
+            trim_end: None,
+            compat: None,
+            start_at: None,
         };
         let a = download_args(&s, &req, vec![]);
         let sep = a.iter().position(|x| x == "--").unwrap();
