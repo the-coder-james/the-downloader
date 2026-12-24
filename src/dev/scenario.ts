@@ -237,3 +237,105 @@ export async function runNreScenario(base: string, dir: string) {
     step("settings restored; done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=cblock, with TDL_DEV_OPEN=<a local page that loads
+ * /js/flyad.js and /js/normal.js and writes the result in its title>: checks
+ * the full-address content blocker blocks the ad script but not the other,
+ * and that "Allow ads on" the site lifts it.
+ */
+export async function runContentBlockerScenario(pageUrl: string) {
+  const step = (s: string) => debugLog(`cblock: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const until = async (ok: () => boolean | Promise<boolean>, ms: number) => {
+    for (let t = 0; t < ms; t += 250) {
+      if (await ok()) return true;
+      await wait(250);
+    }
+    return false;
+  };
+  const title = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active)?.title ?? "";
+  try {
+    const ready = await until(async () => ((await api.blockerStatus()).fullUrlRules ?? 0) > 0, 90_000);
+    step(`rules ready=${ready} count=${(await api.blockerStatus()).fullUrlRules}`);
+    await useApp.getState().openBrowser(pageUrl);
+    await until(() => title().startsWith("flyad:"), 15_000);
+    step(`blocking on: ${title()}`);
+
+    const host = new URL(pageUrl).hostname;
+    await api.saveSettings({ ...before, adAllowlist: [...before.adAllowlist, host] });
+    await api.browserReload();
+    await wait(500);
+    await until(() => title().startsWith("flyad:"), 15_000);
+    step(`allowed on ${host}: ${title()}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}
+
+/**
+ * TDL_DEV_SCENARIO=danger TDL_DEV_ARG=<an address on a malware list>: opens
+ * TDL_DEV_OPEN, then navigates to the listed address; the tab must show the
+ * "Dangerous site blocked" page with the blocked address in the bar.
+ */
+export async function runDangerScenario(safeUrl: string, badUrl: string) {
+  const step = (s: string) => debugLog(`danger: ${s}`);
+  const tab = () => useApp.getState().browser.tabs.find((t) => t.id === useApp.getState().browser.active);
+  try {
+    await wait(3000); // lists load
+    await useApp.getState().openBrowser(safeUrl);
+    await wait(2000);
+    step(`before: ${tab()?.url} "${tab()?.title}"`);
+    await api.browserNavigate(badUrl);
+    for (let t = 0; t < 40 && tab()?.title !== "Dangerous site blocked"; t++) await wait(250);
+    step(`after: ${tab()?.url} "${tab()?.title}"`);
+    await api.browserHistory("back");
+    await wait(2000);
+    step(`back: ${tab()?.url} "${tab()?.title}"`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    step("done");
+  }
+}
+
+/**
+ * TDL_DEV_SCENARIO=lists: switches two optional filter lists on, waits for
+ * them to download and reach the content blocker, then switches them off.
+ */
+export async function runListsScenario() {
+  const step = (s: string) => debugLog(`lists: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  const status = () => api.blockerStatus();
+  const until = async (ok: () => Promise<boolean>, ms: number) => {
+    for (let t = 0; t < ms; t += 500) {
+      if (await ok()) return true;
+      await wait(500);
+    }
+    return false;
+  };
+  try {
+    await until(async () => ((await status()).fullUrlRules ?? 0) > 0, 90_000);
+    const base = (await status()).fullUrlRules ?? 0;
+    step(`rules before: ${base}`);
+    await api.saveSettings({ ...before, extraLists: ["ubo-filters", "easylist-de"] });
+    const grew = await until(async () => {
+      const st = await status();
+      const ready = ["ubo-filters", "easylist-de"].every((id) => st.lists.find((l) => l.id === id)?.downloaded);
+      return ready && (st.fullUrlRules ?? 0) > base;
+    }, 120_000);
+    const st = await status();
+    step(`with two more lists: grew=${grew} rules=${st.fullUrlRules} enabled=${st.lists.filter((l) => l.enabled).map((l) => l.id).join(",")}`);
+    await api.saveSettings({ ...before, extraLists: [] });
+    const back = await until(async () => ((await status()).fullUrlRules ?? 0) === base, 60_000);
+    step(`after switching them off: back=${back} rules=${(await status()).fullUrlRules}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("settings restored; done");
+  }
+}

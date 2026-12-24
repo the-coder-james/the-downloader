@@ -54,6 +54,10 @@ TDL_DEV_OPEN="http://127.0.0.1:8765/" TDL_DEV_SCENARIO=blob TDL_DEV_DIR=/tmp/tdl
   # with a local page that plays a video from a Blob and presses Alt+Shift+D itself: saves it from the page
 TDL_DEV_OPEN="http://127.0.0.1:8766/" TDL_DEV_SCENARIO=mse TDL_DEV_DIR=/tmp/tdl-mse npm run tauri dev
   # with a local MediaSource player (separate fMP4 video and audio): records it until the player ends the stream
+TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=cblock npm run tauri dev
+  # with a local page that loads /js/flyad.js and /js/normal.js and writes the result in its title (macOS)
+TDL_DEV_OPEN="http://127.0.0.1:8768/" TDL_DEV_SCENARIO=danger TDL_DEV_ARG="http://<a domain on the URLhaus list>/" npm run tauri dev
+TDL_DEV_OPEN="http://127.0.0.1:1/" TDL_DEV_SCENARIO=lists npm run tauri dev               # switch two optional lists on and off
 TDL_DEV_OPEN="http://127.0.0.1:8767/" TDL_DEV_SCENARIO=nre TDL_DEV_DIR=/tmp/tdl-nre npm run tauri dev
   # with a local site holding clear/master.m3u8 and drm/master.m3u8 (a FairPlay key tag in its media playlist),
   # and N_m3u8DL-RE installed or on PATH: the clear one is saved with the other engine, the other refused
@@ -109,9 +113,10 @@ The app log then shows each scenario step, each layout change and where each tab
 | `ytdlp.rs` | Format selectors (also with an audio language), probe parsing, DRM filtering, subtitles and audio languages, flat playlists, `--` separator, invalid format ids and language codes, subtitle and subfolder arguments |
 | `blocker.rs` | Ad/malware rules, page host exemption, allow-list, counters |
 | `proxy.rs` | Authority parsing; real-socket CONNECT tunnel and 403 refusals |
-| `browser.rs` | Address bar input, app-origin detection |
+| `browser.rs` | Address bar input, app-origin detection, the "Dangerous site blocked" page (escaped, self-contained) |
 | `mserec.rs` | Init segment and encryption detection (MP4 boxes, WebM ContentEncryption), tracks and parts, every refusal (other tab, wrong token, media before init, encrypted, not a stream, skipped track, too many tracks, oversize), discard and closed tabs, start-up cleanup touches only its own leftovers; with ffmpeg, a real H.264 + AAC recording with a quality switch becomes one MP4 with both parts |
 | `nre.rs` | DRM detection in manifests (DASH, Smooth, HLS FairPlay/Widevine/PlayReady/SAMPLE-AES, AES-128 allowed), media playlists of a master, a command line with no decryption options, progress from redraws, error and crash text, free names |
+| `cblock.rs` | Conversion keeps network rules only with exceptions after blocks, nothing to convert, identifiers follow the list text; `real_lists_convert` (ignored) converts the downloaded lists within WebKit's limit |
 | `blobsave.rs` | Container sniffing (and refusing programs, HTML, zips), safe names, a complete transfer, every refusal (other tab, wrong token, out of order, over the announced size, oversize chunk, early finish, page error), cancel and idle sweep, nothing left on disk |
 | `places.rs` | Visit de-duplication and cap, late titles, bookmarks, word filtering, suggestion ranking, save and reload, unreadable file |
 | `clipboard.rs` | Which copied texts are offered (video pages, media files) and which are not (home pages, other sites, text, other schemes) |
@@ -173,6 +178,9 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 
 **Protection**
 - [ ] The shield counter rises on an ad-heavy news site; pages still load.
+- [ ] macOS: Settings → Protection says "Full addresses are checked too: N rules". A site that serves ads from its own host shows fewer of them than before. "Allow ads on" brings them back after the reload.
+- [ ] A known malware address → the tab shows "Dangerous site blocked" with the address; Back returns.
+- [ ] Settings → Protection → tick "uBlock filters" and a regional list → Save → they show as downloaded a moment later.
 - [ ] "Allow ads on this site" → reload → ad count for that site stops rising.
 - [ ] A link that opens a pop-up → "Blocked a pop-up" notice → "Open it" navigates there.
 - [ ] Clicking a link to a `.zip`/`.exe` → "Blocked a file download" notice; nothing saved.

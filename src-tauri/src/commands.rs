@@ -40,6 +40,23 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
         clipboard::reset();
     }
     state.blocker.configure(settings.block_ads, settings.block_malware, settings.ad_allowlist.clone());
+    // Ads switched on or off, or a site allowed: give each tab the right rules.
+    crate::cblock::apply_all(&app);
+    if state.blocker.set_extra_lists(&settings.extra_lists) {
+        // Lists chosen or dropped: download new ones, rebuild the engines and
+        // the content blocker.
+        let blocker = state.blocker.clone();
+        let app2 = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if blocker.missing_lists() {
+                let _ = blocker.download_missing().await;
+            } else {
+                let b = blocker.clone();
+                let _ = tokio::task::spawn_blocking(move || b.load()).await;
+            }
+            crate::cblock::rebuild(&app2);
+        });
+    }
     state.slots.set_limit(settings.max_concurrent as usize);
     *state.settings.write().unwrap() = settings.clone();
     Ok(settings)
@@ -546,9 +563,11 @@ pub fn blocker_status(state: State<'_, AppState>) -> BlockerStatus {
 }
 
 #[tauri::command]
-pub async fn update_filter_lists(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+pub async fn update_filter_lists(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Vec<String>> {
     let blocker = state.blocker.clone();
-    blocker.update().await
+    let failed = blocker.update().await?;
+    crate::cblock::rebuild(&app);
+    Ok(failed)
 }
 
 // ---------- saving a whole-file blob (blobsave.rs) ----------

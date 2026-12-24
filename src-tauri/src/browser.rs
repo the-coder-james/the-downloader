@@ -162,7 +162,82 @@ fn notify_blocked(app: &AppHandle, url: &Url, reason: &str) {
     let _ = app.emit_to("main", "navigation-blocked", BlockedNavigation { url: url.to_string(), reason: reason.into() });
 }
 
-fn navigation_allowed(app: &AppHandle, url: &Url) -> bool {
+/// Escapes text for HTML.
+fn html_escape(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '&' => "&amp;".to_string(),
+            '<' => "&lt;".to_string(),
+            '>' => "&gt;".to_string(),
+            '"' => "&quot;".to_string(),
+            '\'' => "&#39;".to_string(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// The warning shown in a tab instead of a site on a malware or phishing
+/// list: a self-contained `data:` page (no network, no detector, no IPC).
+pub fn danger_page(blocked: &Url) -> Url {
+    let host = html_escape(blocked.host_str().unwrap_or(""));
+    let address: String = html_escape(&blocked.as_str().chars().take(300).collect::<String>());
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dangerous site blocked</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root {{ color-scheme: light dark; }}
+body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; background: #fff5f5; color: #1f1f24; }}
+@media (prefers-color-scheme: dark) {{ body {{ background: #1c1416; color: #f1e9ea; }} .muted {{ color: #c9b8bb; }} code {{ background: #2b1f22; }} }}
+main {{ max-width: 560px; padding: 32px; }}
+h1 {{ font-size: 24px; margin: 0 0 12px; color: #b91c1c; }}
+@media (prefers-color-scheme: dark) {{ h1 {{ color: #f87171; }} }}
+.muted {{ color: #5b4a4d; font-size: 13.5px; }}
+code {{ display: block; padding: 8px 10px; border-radius: 6px; background: #fde8e8; word-break: break-all; font-size: 13px; margin: 12px 0; }}
+button {{ font: inherit; padding: 8px 16px; border-radius: 7px; border: 0; background: #b91c1c; color: #fff; font-weight: 600; cursor: pointer; }}
+</style></head><body><main>
+<h1>Dangerous site blocked</h1>
+<p><b>{host}</b> is on a list of known malware or phishing sites, so The Downloader did not open it. Nothing was loaded from it.</p>
+<code>{address}</code>
+<p class="muted">Lists: URLhaus, phishing filter and HaGeZi Threat Intelligence. If you are sure this is a mistake, you can turn off malware blocking in Settings → Protection.</p>
+<p><button id="back" hidden>Go back</button></p>
+<script>if (history.length > 1) {{ const b = document.getElementById("back"); b.hidden = false; b.onclick = () => history.back(); }}</script>
+</main></body></html>"#
+    );
+    // Percent-encode everything but unreserved characters.
+    let encoded: String = html
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    Url::parse(&format!("data:text/html;charset=utf-8,{encoded}")).expect("a valid data URL")
+}
+
+/// Shows the warning page in a tab, keeping the blocked address in the
+/// address bar.
+fn show_danger(app: &AppHandle, label: &str, blocked: &Url) {
+    {
+        let state = app.state::<AppState>();
+        let mut b = state.browser.lock().unwrap();
+        if let Some(tab) = b.tab_mut(label) {
+            tab.url = blocked.to_string();
+            tab.title = "Dangerous site blocked".into();
+            tab.loading = false;
+        }
+    }
+    changed(app);
+    let page = danger_page(blocked);
+    let app = app.clone();
+    let label = label.to_string();
+    // Not from inside the navigation callback: navigate a moment later.
+    tauri::async_runtime::spawn(async move {
+        if let Some(w) = app.get_webview(&label) {
+            let _ = w.navigate(page);
+        }
+    });
+}
+
+fn navigation_allowed(app: &AppHandle, label: &str, url: &Url) -> bool {
     match url.scheme() {
         "http" | "https" => {}
         "about" | "blob" | "data" => return true,
@@ -176,6 +251,7 @@ fn navigation_allowed(app: &AppHandle, url: &Url) -> bool {
     }
     if app.state::<AppState>().blocker.is_malicious(url.as_str()) {
         notify_blocked(app, url, "malware");
+        show_danger(app, label, url);
         return false;
     }
     true
@@ -192,6 +268,7 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
     let profile_dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("browser-profile");
 
     let nav_app = app.clone();
+    let nav_label = label.to_string();
     let popup_app = app.clone();
     let download_app = app.clone();
     let load_app = app.clone();
@@ -205,7 +282,14 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
         .data_directory(profile_dir)
         .proxy_url(proxy)
         .initialization_script_for_all_frames(script(app))
-        .on_navigation(move |url| navigation_allowed(&nav_app, url))
+        .on_navigation(move |url| {
+            let allowed = navigation_allowed(&nav_app, &nav_label, url);
+            if allowed {
+                // Before the page loads: full-address ad rules on or off for its site.
+                crate::cblock::apply(&nav_app, &nav_label, url.as_str());
+            }
+            allowed
+        })
         .on_new_window(move |url, _features| {
             let state = popup_app.state::<AppState>();
             if state.settings().block_popups || state.blocker.is_malicious(url.as_str()) {
@@ -258,7 +342,13 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
             let state = load_app.state::<AppState>();
             let finished = {
                 let mut b = state.browser.lock().unwrap();
-                b.tab_mut(webview.label()).map(|tab| {
+                // Our own warning page (data:) keeps the blocked address shown.
+                if payload.url().scheme() == "data" {
+                    if let Some(tab) = b.tab_mut(webview.label()) {
+                        tab.loading = matches!(payload.event(), PageLoadEvent::Started);
+                    }
+                    None
+                } else { b.tab_mut(webview.label()).map(|tab| {
                     let url = payload.url().to_string();
                     if tab.url != url {
                         tab.title.clear();
@@ -266,7 +356,7 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
                     tab.url = url;
                     tab.loading = matches!(payload.event(), PageLoadEvent::Started);
                     (tab.url.clone(), tab.title.clone())
-                })
+                }) }
             };
             if let (Some((url, title)), PageLoadEvent::Finished) = (finished, payload.event()) {
                 record_visit(&load_app, &url, &title);
@@ -370,6 +460,7 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
         b.active = Some(id.clone());
         (id, b.bounds)
     };
+    let url_string = url.to_string();
     let builder = webview_builder(app, &id, url)?;
     let window = app.get_window("main").ok_or("The main window is missing")?;
     let r = bounds.unwrap_or(Bounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
@@ -390,6 +481,7 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
         changed(app);
         return Err(format!("Could not open a tab: {e}"));
     }
+    crate::cblock::apply(app, &id, &url_string);
     arrange(app);
     changed(app);
     Ok(id)
@@ -424,12 +516,15 @@ fn open_window(app: &AppHandle, url: Url) -> Result<(), String> {
         .zip(window.scale_factor().ok())
         .map(|(s, f)| s.to_logical::<f64>(f))
         .unwrap_or(LogicalSize::new(1280.0, 840.0));
+    let url_string = url.to_string();
     window
         .add_child(webview_builder(app, WINDOW_TAB, url)?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
         .map_err(|e| e.to_string())?;
+    crate::cblock::apply(app, WINDOW_TAB, &url_string);
     let closed_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
+            crate::cblock::forget(WINDOW_TAB);
             let state = closed_app.state::<AppState>();
             let mut b = state.browser.lock().unwrap();
             b.tabs.clear();
@@ -488,6 +583,7 @@ pub fn close_tab(app: &AppHandle, id: &str) -> Result<(), String> {
     if let Some(w) = app.get_webview(id) {
         let _ = w.close();
     }
+    crate::cblock::forget(id);
     let state = app.state::<AppState>();
     {
         let mut b = state.browser.lock().unwrap();
@@ -585,6 +681,39 @@ mod tests {
     fn spots_app_origins() {
         assert!(is_app_origin(&Url::parse("http://tauri.localhost/index.html").unwrap()));
         assert!(!is_app_origin(&Url::parse("https://example.com/").unwrap()));
+    }
+
+    fn decode_data_url(u: &Url) -> String {
+        let payload = u.as_str().split_once(',').unwrap().1;
+        let bytes = payload.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' {
+                out.push(u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap(), 16).unwrap());
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn danger_page_is_self_contained_and_escaped() {
+        let blocked = Url::parse("http://evil.test/login?next=<script>alert(1)</script>&a=\"b\"").unwrap();
+        let page = danger_page(&blocked);
+        assert_eq!(page.scheme(), "data");
+        let html = decode_data_url(&page);
+        assert!(html.contains("<title>Dangerous site blocked</title>"));
+        assert!(html.contains("<b>evil.test</b>"));
+        // Only the page's own script, and nothing loaded from anywhere.
+        assert_eq!(html.matches("<script").count(), 1);
+        assert!(!html.contains("alert(1)</script>"));
+        assert!(!html.contains(" src=") && !html.contains(" href="));
+        // Markup characters in what is shown are escaped.
+        assert_eq!(html_escape("<a href=\"x\">'&"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
     }
 
     #[test]

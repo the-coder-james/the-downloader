@@ -5,7 +5,8 @@ The built-in browser visits sites that host video, and many of those are full of
 | Layer | What it stops | Where | Setting |
 |---|---|---|---|
 | 1. Host blocking in the proxy | Connections to ad, tracker, malware and phishing hosts, including from iframes, scripts, images and WebSockets | `proxy.rs` + `blocker.rs` | Ads and trackers / Malware and phishing |
-| 2. Navigation check | The page itself, or an iframe, moving to a known dangerous site | `browser.rs` `on_navigation` | Malware and phishing |
+| 1b. Full-address blocking (macOS) | Ad and tracker requests matched by path, resource type and first/third party, over HTTPS too | WebKit content blockers from `cblock.rs` (ADR-0012) | Ads and trackers, and "Allow ads on" |
+| 2. Navigation check | The page itself, or an iframe, moving to a known dangerous site; the tab shows a "Dangerous site blocked" page (self-contained, nothing loaded) | `browser.rs` `on_navigation` | Malware and phishing |
 | 3. Pop-up blocking | `window.open` and `target=_blank` pop-ups and pop-unders | `browser.rs` `on_new_window` | Pop-ups (the notice has "Open it") |
 | 4. Download policy | Drive-by downloads of installers, archives and scripts | `browser.rs` `on_download` | Always on: only media is accepted, and it goes to yt-dlp |
 | 5. Cosmetic filtering | Empty ad boxes and "sponsored" blocks left on the page | `detector.js` + `cosmetic_css()` | Ads and trackers |
@@ -39,8 +40,8 @@ Counters and the last 50 blocked hosts feed the shield in the Browser view and t
 
 | Limit | Why | Plan |
 |---|---|---|
-| Ads from the site's own host are not blocked over HTTPS (for example YouTube ads, first-party ad paths) | The proxy only sees host names for HTTPS | Phase 4: full-URL blocking with WebView2 `WebResourceRequested` and WebKit content rule lists |
-| Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) are only fully applied to plain HTTP | Same reason | Phase 4 |
+| Ads from the site's own host over HTTPS (first-party ad paths) | The proxy only sees host names for HTTPS | **macOS: fixed** with WebKit content blockers (ADR-0012). Windows and Linux: still host-level; WebView2 `WebResourceRequested` and WebKitGTK filters planned |
+| Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) | Same reason | **macOS: applied** to every request by the content blocker. Windows and Linux: plain HTTP only, for now |
 | No uBlock-style scriptlets (anti-adblock defusers) | They need a resource bundle and careful sandboxing | Phase 4, opt-in |
 | Cosmetic CSS is applied on page load, not on single-page-app navigation | No `pushState` hook yet | Phase 2 |
 | Cosmetic CSS is top frame only | Subframes lack IPC | Phase 4 (relay through the top frame) |

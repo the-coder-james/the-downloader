@@ -1,4 +1,5 @@
 mod blobsave;
+mod cblock;
 mod blocker;
 mod browser;
 mod clipboard;
@@ -64,6 +65,7 @@ pub fn run() {
                 settings.block_malware,
                 settings.ad_allowlist.clone(),
             ));
+            blocker.set_extra_lists(&settings.extra_lists);
             let proxy_port = tauri::async_runtime::block_on(proxy::start(blocker.clone()))?;
 
             let saved: HashMap<String, Job> = history::load(&handle)
@@ -99,10 +101,11 @@ pub fn run() {
                 Some(url) => {
                     let enc = |s: String| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
                     format!(
-                        "index.html?view=browser&open={}&scenario={}&dir={}",
+                        "index.html?view=browser&open={}&scenario={}&dir={}&arg={}",
                         enc(url),
                         enc(std::env::var("TDL_DEV_SCENARIO").unwrap_or_default()),
-                        enc(std::env::var("TDL_DEV_DIR").unwrap_or_default())
+                        enc(std::env::var("TDL_DEV_DIR").unwrap_or_default()),
+                        enc(std::env::var("TDL_DEV_ARG").unwrap_or_default())
                     )
                 }
                 None => "index.html".into(),
@@ -116,12 +119,16 @@ pub fn run() {
             )?;
 
             // Build the filter engines from disk, then refresh stale lists.
+            // The web engine's content blocker (full addresses, macOS) is
+            // rebuilt from the same lists.
             let b = blocker.clone();
+            let app_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let loader = b.clone();
                 let _ = tokio::task::spawn_blocking(move || loader.load()).await;
-                if b.needs_update() {
-                    let _ = b.update().await;
+                cblock::rebuild(&app_handle);
+                if (b.needs_update() || b.missing_lists()) && b.update().await.is_ok() {
+                    cblock::rebuild(&app_handle);
                 }
             });
 

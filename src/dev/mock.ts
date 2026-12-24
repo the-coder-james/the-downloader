@@ -25,6 +25,7 @@ const settings: Settings = {
   rememberHistory: true,
   watchClipboard: false,
   embedSubtitles: true,
+  extraLists: ["ubo-filters"],
 };
 
 const page = "https://videos.example.com/watch/sunset-timelapse";
@@ -85,11 +86,16 @@ const playlistProbe: ProbeResult = {
 const blocker: BlockerStatus = {
   adsEnabled: true, malwareEnabled: true, blockedAds: 1284, blockedMalware: 2, updating: false, ready: true,
   lists: [
-    { id: "easylist", name: "EasyList", category: "ads", downloaded: true, updatedAt: now - 3_600_000 },
-    { id: "easyprivacy", name: "EasyPrivacy", category: "ads", downloaded: true, updatedAt: now - 3_600_000 },
-    { id: "urlhaus", name: "URLhaus malware domains", category: "malware", downloaded: true, updatedAt: now - 3_600_000 },
+    { id: "easylist", name: "EasyList", category: "ads", downloaded: true, updatedAt: now - 3_600_000, optional: false, enabled: true, group: "Ads" },
+    { id: "easyprivacy", name: "EasyPrivacy", category: "ads", downloaded: true, updatedAt: now - 3_600_000, optional: false, enabled: true, group: "Ads" },
+    { id: "urlhaus", name: "URLhaus malware domains", category: "malware", downloaded: true, updatedAt: now - 3_600_000, optional: false, enabled: true, group: "Malware" },
+    { id: "ubo-filters", name: "uBlock filters", category: "ads", downloaded: true, updatedAt: now - 7_200_000, optional: true, enabled: true, group: "More" },
+    { id: "hagezi-pro", name: "HaGeZi Multi PRO (large: ads, trackers, more)", category: "ads", downloaded: false, updatedAt: null, optional: true, enabled: false, group: "More" },
+    { id: "easylist-de", name: "EasyList Germany", category: "ads", downloaded: false, updatedAt: null, optional: true, enabled: false, group: "Regional" },
+    { id: "liste-fr", name: "Liste FR (French)", category: "ads", downloaded: false, updatedAt: null, optional: true, enabled: false, group: "Regional" },
   ],
   recent: [],
+  fullUrlRules: 120065,
 };
 
 const setupMode = new URLSearchParams(location.search).has("setup");

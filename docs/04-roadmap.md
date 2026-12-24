@@ -78,7 +78,19 @@ Status as of 2026-12-24, on branch `phase-3`:
 | Live streams | Record button, elapsed time, stop; `--live-from-start` where supported | ✅ Built: "Recording live" with time and size, "Stop and save" (stop the process tree, remux the MPEG-TS part). Checked in the real app on macOS (`TDL_DEV_SCENARIO=live`): recognised as live, size rising, saved a playable 17 s MP4, nothing left running. Fixed on the way: Cancel left ffmpeg recording; a bare `.m3u8` link gave a hidden file name (".m3u8 …"). "Record from the beginning of the stream" for YouTube, Twitch and TVer lives (`--live-from-start`); Stop and save then joins the separate video and audio parts yt-dlp leaves (`.f<id>.<ext>.part`) and removes its temporary files (unit-tested with real fMP4 parts). Not yet tried on a real live stream |
 | Playlists and channels | Show the entries, select several, queue them | ✅ Built: flat listing (first 500), checkboxes, one quality for all, optional folder named after the playlist, one batch command |
 
-## Phase 4: stronger protection (≈ 4 weeks, can run alongside phase 3)
+## Phase 4: stronger protection (≈ 4 weeks), in progress
+
+Status as of 2026-12-24, on branch `phase-4`:
+
+| Work | Status |
+|---|---|
+| Full-URL blocking on macOS: ad lists converted to WebKit content-blocker JSON, compiled once and kept by WebKit, added to every tab; none on "Allow ads on" sites (ADR-0012) | ✅ Built. Real-app check: a first-party ad path blocked (never requested), lifted by "Allow ads on"; compiled lists reused on the next start |
+| "Dangerous site blocked" page in the tab instead of only a notice | ✅ Built. Real-app check with a URLhaus domain; Back returns |
+| List choice in Settings: uBlock filters (+ Privacy, Cookie notices), HaGeZi Multi PRO, eight regional EasyLists | ✅ Built. Real-app check: switching two on downloads only those two and grows the rules; switching off restores them |
+| Full-URL blocking on Windows and Linux | ⏳ To do (needs those systems to build and test) |
+| uBlock-style scriptlets, optional DNS-over-HTTPS, optional Safe Browsing lookup | ⏳ To do |
+
+Planned approach per platform:
 
 | Platform | Full-URL blocking |
 |---|---|

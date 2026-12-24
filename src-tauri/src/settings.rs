@@ -42,6 +42,8 @@ pub struct Settings {
     pub watch_clipboard: bool,
     /// Subtitles go inside the video file (true) or next to it as .srt files.
     pub embed_subtitles: bool,
+    /// Optional filter lists switched on (ids from blocker::LISTS).
+    pub extra_lists: Vec<String>,
 }
 
 impl Default for Settings {
@@ -67,6 +69,7 @@ impl Default for Settings {
             remember_history: true,
             watch_clipboard: false,
             embed_subtitles: true,
+            extra_lists: Vec::new(),
         }
     }
 }
@@ -91,6 +94,10 @@ impl Settings {
             self.browser_mode = d.browser_mode;
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 8);
+        let optional = crate::blocker::optional_ids();
+        self.extra_lists.retain(|id| optional.contains(&id.as_str()));
+        self.extra_lists.sort();
+        self.extra_lists.dedup();
         self.ad_allowlist = self
             .ad_allowlist
             .iter()

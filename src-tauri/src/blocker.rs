@@ -30,6 +30,10 @@ pub struct FilterList {
     pub name: &'static str,
     pub url: &'static str,
     pub category: Category,
+    /// Used unless switched off; the others are opt-in (Settings → Protection).
+    pub default_on: bool,
+    /// For grouping in Settings: "Ads", "Malware", "Regional" or "More".
+    pub group: &'static str,
 }
 
 pub const LISTS: &[FilterList] = &[
@@ -38,38 +42,151 @@ pub const LISTS: &[FilterList] = &[
         name: "EasyList",
         url: "https://easylist.to/easylist/easylist.txt",
         category: Category::Ads,
+        default_on: true,
+        group: "Ads",
     },
     FilterList {
         id: "easyprivacy",
         name: "EasyPrivacy",
         url: "https://easylist.to/easylist/easyprivacy.txt",
         category: Category::Ads,
+        default_on: true,
+        group: "Ads",
     },
     FilterList {
         id: "pgl",
         name: "Peter Lowe's ad servers",
         url: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
         category: Category::Ads,
+        default_on: true,
+        group: "Ads",
     },
     FilterList {
         id: "urlhaus",
         name: "URLhaus malware domains",
         url: "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh-online.txt",
         category: Category::Malware,
+        default_on: true,
+        group: "Malware",
     },
     FilterList {
         id: "phishing",
         name: "Phishing domains",
         url: "https://malware-filter.gitlab.io/malware-filter/phishing-filter-agh.txt",
         category: Category::Malware,
+        default_on: true,
+        group: "Malware",
     },
     FilterList {
         id: "hagezi-tif",
         name: "HaGeZi Threat Intelligence (mini)",
         url: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/tif.mini.txt",
         category: Category::Malware,
+        default_on: true,
+        group: "Malware",
+    },
+    FilterList {
+        id: "ubo-filters",
+        name: "uBlock filters",
+        url: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "More",
+    },
+    FilterList {
+        id: "ubo-privacy",
+        name: "uBlock filters – Privacy",
+        url: "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "More",
+    },
+    FilterList {
+        id: "ubo-cookies",
+        name: "uBlock filters – Cookie notices",
+        url: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "More",
+    },
+    FilterList {
+        id: "hagezi-pro",
+        name: "HaGeZi Multi PRO (large: ads, trackers, more)",
+        url: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "More",
+    },
+    FilterList {
+        id: "easylist-de",
+        name: "EasyList Germany",
+        url: "https://easylist.to/easylistgermany/easylistgermany.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "liste-fr",
+        name: "Liste FR (French)",
+        url: "https://easylist-downloads.adblockplus.org/liste_fr.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-it",
+        name: "EasyList Italy",
+        url: "https://easylist-downloads.adblockplus.org/easylistitaly.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-es",
+        name: "EasyList Spanish",
+        url: "https://easylist-downloads.adblockplus.org/easylistspanish.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-nl",
+        name: "EasyList Dutch",
+        url: "https://easylist-downloads.adblockplus.org/easylistdutch.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-pt",
+        name: "EasyList Portuguese",
+        url: "https://easylist-downloads.adblockplus.org/easylistportuguese.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-pl",
+        name: "EasyList Polish",
+        url: "https://easylist-downloads.adblockplus.org/easylistpolish.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
+    },
+    FilterList {
+        id: "easylist-cn",
+        name: "EasyList China",
+        url: "https://easylist-downloads.adblockplus.org/easylistchina.txt",
+        category: Category::Ads,
+        default_on: false,
+        group: "Regional",
     },
 ];
+
+/// Lists that can be switched on in Settings.
+pub fn optional_ids() -> Vec<&'static str> {
+    LISTS.iter().filter(|l| !l.default_on).map(|l| l.id).collect()
+}
 
 /// Used until the real lists have been downloaded once.
 const SEED_ADS: &str = "\
@@ -113,6 +230,10 @@ pub struct ListInfo {
     pub category: Category,
     pub downloaded: bool,
     pub updated_at: Option<u64>,
+    /// Off unless chosen in Settings.
+    pub optional: bool,
+    pub enabled: bool,
+    pub group: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -126,6 +247,9 @@ pub struct BlockerStatus {
     pub ready: bool,
     pub lists: Vec<ListInfo>,
     pub recent: Vec<BlockedEntry>,
+    /// Rules the web engine applies to full addresses (macOS); None where
+    /// only host-level blocking exists.
+    pub full_url_rules: Option<u64>,
 }
 
 pub struct Blocker {
@@ -135,6 +259,8 @@ pub struct Blocker {
     ads_enabled: AtomicBool,
     malware_enabled: AtomicBool,
     allowlist: RwLock<Vec<String>>,
+    /// Optional lists switched on in Settings.
+    extra: RwLock<Vec<String>>,
     /// Host of the page in the active tab, for first/third-party matching.
     page_host: RwLock<String>,
     /// Hosts of every open tab: never ad-blocked, since the user opened them.
@@ -167,6 +293,7 @@ impl Blocker {
             ads_enabled: AtomicBool::new(ads),
             malware_enabled: AtomicBool::new(malware),
             allowlist: RwLock::new(allowlist),
+            extra: RwLock::new(Vec::new()),
             page_host: RwLock::new(String::new()),
             open_hosts: RwLock::new(Vec::new()),
             blocked_ads: AtomicU64::new(0),
@@ -182,6 +309,33 @@ impl Blocker {
         self.malware_enabled.store(malware, Ordering::Relaxed);
         *self.allowlist.write().unwrap() = allowlist;
         self.bump();
+    }
+
+    /// Sets the optional lists in use. Returns true when that changed (the
+    /// engines then need a rebuild, and new lists a download).
+    pub fn set_extra_lists(&self, ids: &[String]) -> bool {
+        let mut ids: Vec<String> = ids.iter().filter(|i| optional_ids().contains(&i.as_str())).cloned().collect();
+        ids.sort();
+        ids.dedup();
+        let mut current = self.extra.write().unwrap();
+        if *current == ids {
+            return false;
+        }
+        *current = ids;
+        drop(current);
+        self.bump();
+        true
+    }
+
+    /// The lists in use: the default ones and the optional ones switched on.
+    fn active_lists(&self) -> Vec<&'static FilterList> {
+        let extra = self.extra.read().unwrap();
+        LISTS.iter().filter(|l| l.default_on || extra.iter().any(|e| e == l.id)).collect()
+    }
+
+    /// Whether some list in use has never been downloaded.
+    pub fn missing_lists(&self) -> bool {
+        self.active_lists().iter().any(|l| !self.list_path(l.id).is_file())
     }
 
     /// The active tab's page, and the pages of all open tabs.
@@ -281,6 +435,30 @@ impl Blocker {
         None
     }
 
+    /// Whether ad blocking applies on a page: ads on, and the site not on
+    /// "Allow ads on".
+    pub fn ads_wanted_on(&self, url: &str) -> bool {
+        let host = host_of(url);
+        self.ads_enabled.load(Ordering::Relaxed)
+            && !self.allowlist.read().unwrap().iter().any(|d| !host.is_empty() && host_matches(&host, d))
+    }
+
+    /// The text of each downloaded ad list (for the content blocker), or the
+    /// seed list before any download.
+    pub fn ad_list_texts(&self) -> Vec<(&'static str, String)> {
+        let texts: Vec<(&'static str, String)> = self
+            .active_lists()
+            .into_iter()
+            .filter(|l| l.category == Category::Ads)
+            .filter_map(|l| std::fs::read_to_string(self.list_path(l.id)).ok().map(|t| (l.id, t)))
+            .collect();
+        if texts.is_empty() {
+            vec![("seed", SEED_ADS.to_string())]
+        } else {
+            texts
+        }
+    }
+
     /// Element-hiding CSS for a page, or None.
     pub fn cosmetic_css(&self, url: &str) -> Option<String> {
         if !self.ads_enabled.load(Ordering::Relaxed) {
@@ -309,7 +487,7 @@ impl Blocker {
     fn build(&self, category: Category) -> (Option<Engine>, usize) {
         let mut set = FilterSet::new(false);
         let mut lists = 0;
-        for list in LISTS.iter().filter(|l| l.category == category) {
+        for list in self.active_lists().into_iter().filter(|l| l.category == category) {
             if let Ok(text) = std::fs::read_to_string(self.list_path(list.id)) {
                 set.add_filter_list(text, ParseOptions::default());
                 lists += 1;
@@ -336,7 +514,7 @@ impl Blocker {
     }
 
     pub fn needs_update(&self) -> bool {
-        LISTS.iter().any(|l| {
+        self.active_lists().iter().any(|l| {
             std::fs::metadata(self.list_path(l.id))
                 .and_then(|m| m.modified())
                 .map(|t| t.elapsed().map(|e| e > MAX_AGE).unwrap_or(true))
@@ -347,17 +525,27 @@ impl Blocker {
     /// Downloads every list, keeps the old copy of any that fails, then
     /// rebuilds the engines. Returns the ids that failed.
     pub async fn update(self: &Arc<Self>) -> Result<Vec<String>, String> {
+        self.fetch(false).await
+    }
+
+    /// Downloads only lists in use that were never downloaded (a list just
+    /// switched on), then rebuilds the engines.
+    pub async fn download_missing(self: &Arc<Self>) -> Result<Vec<String>, String> {
+        self.fetch(true).await
+    }
+
+    async fn fetch(self: &Arc<Self>, only_missing: bool) -> Result<Vec<String>, String> {
         if self.updating.swap(true, Ordering::SeqCst) {
             return Err("An update is already running".into());
         }
         self.bump();
-        let result = self.update_inner().await;
+        let result = self.update_inner(only_missing).await;
         self.updating.store(false, Ordering::SeqCst);
         self.bump();
         result
     }
 
-    async fn update_inner(self: &Arc<Self>) -> Result<Vec<String>, String> {
+    async fn update_inner(self: &Arc<Self>, only_missing: bool) -> Result<Vec<String>, String> {
         tokio::fs::create_dir_all(&self.dir).await.map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder()
             .user_agent(concat!("TheDownloader/", env!("CARGO_PKG_VERSION")))
@@ -365,7 +553,7 @@ impl Blocker {
             .build()
             .map_err(|e| e.to_string())?;
         let mut failed = Vec::new();
-        for list in LISTS {
+        for list in self.active_lists().into_iter().filter(|l| !only_missing || !self.list_path(l.id).is_file()) {
             let ok = async {
                 let resp = client.get(list.url).send().await.ok()?.error_for_status().ok()?;
                 let text = resp.text().await.ok()?;
@@ -400,6 +588,9 @@ impl Blocker {
                     updated_at: modified
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_millis() as u64),
+                    optional: !l.default_on,
+                    enabled: l.default_on || self.extra.read().unwrap().iter().any(|e| e == l.id),
+                    group: l.group.into(),
                 }
             })
             .collect();
@@ -410,6 +601,7 @@ impl Blocker {
             blocked_malware: self.blocked_malware.load(Ordering::Relaxed),
             updating: self.updating.load(Ordering::Relaxed),
             ready: self.ads.read().unwrap().is_some(),
+            full_url_rules: crate::cblock::rules_in_use(),
             lists,
             recent: self.recent.lock().unwrap().iter().rev().cloned().collect(),
         }
@@ -479,5 +671,29 @@ mod tests {
         assert_eq!(s.blocked_ads, 1);
         assert_eq!(s.blocked_malware, 1);
         assert_eq!(s.recent.len(), 2);
+    }
+
+    #[test]
+    fn optional_lists_are_off_until_chosen() {
+        let dir = std::env::temp_dir().join(format!("tdl-lists-{}", uuid::Uuid::new_v4().simple()));
+        let b = Blocker::new(dir.clone(), true, true, vec![]);
+        let ids = |b: &Blocker| b.active_lists().iter().map(|l| l.id).collect::<Vec<_>>();
+        assert!(!ids(&b).contains(&"ubo-filters"));
+        assert!(ids(&b).contains(&"easylist"));
+        assert!(b.set_extra_lists(&["ubo-filters".into(), "not-a-list".into(), "easylist".into()]));
+        assert!(ids(&b).contains(&"ubo-filters"));
+        assert!(!b.set_extra_lists(&["ubo-filters".into()]), "no change");
+        let st = b.status();
+        let ubo = st.lists.iter().find(|l| l.id == "ubo-filters").unwrap();
+        assert!(ubo.optional && ubo.enabled && ubo.group == "More");
+        assert!(b.missing_lists());
+        // Unique ids, every optional list is an ad list with an https address.
+        let mut seen = std::collections::HashSet::new();
+        for l in LISTS {
+            assert!(seen.insert(l.id), "{}", l.id);
+            assert!(l.url.starts_with("https://"));
+            assert!(l.default_on || l.category == Category::Ads);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

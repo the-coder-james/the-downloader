@@ -29,6 +29,8 @@ export interface Settings {
   watchClipboard: boolean;
   /** Subtitles inside the video file, or .srt files next to it. */
   embedSubtitles: boolean;
+  /** Optional filter lists switched on (ids). */
+  extraLists: string[];
 }
 
 export type ToolName = "yt-dlp" | "ffmpeg" | "deno" | "N_m3u8DL-RE";
@@ -268,6 +270,10 @@ export interface ListInfo {
   category: "ads" | "malware";
   downloaded: boolean;
   updatedAt: number | null;
+  /** Off unless chosen in Settings. */
+  optional: boolean;
+  enabled: boolean;
+  group: "Ads" | "Malware" | "Regional" | "More";
 }
 
 export interface BlockerStatus {
@@ -279,6 +285,8 @@ export interface BlockerStatus {
   ready: boolean;
   lists: ListInfo[];
   recent: BlockedEntry[];
+  /** Rules the web engine applies to full addresses (macOS); null where only hosts are blocked. */
+  fullUrlRules: number | null;
 }
 
 export const api = {

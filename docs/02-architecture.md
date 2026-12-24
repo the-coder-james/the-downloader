@@ -155,6 +155,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `nre.rs` | The optional second engine (ADR-0011): manifest DRM check (DASH, Smooth, HLS key formats, first media playlists), command line without any decryption options, progress from its redrawn console line, result and error text |
 | `history.rs` | Saves and loads the download list (`history.json`); marks interrupted jobs |
 | `mserec.rs` | Recording from the player (ADR-0010): per-track parts from init segments, encryption refusal, limits, ffmpeg join and mux, closed-tab save, start-up cleanup of leftovers |
+| `cblock.rs` | Full-address ad blocking on macOS (ADR-0012): list conversion to WebKit content-blocker JSON, compile-or-reuse in `WKContentRuleListStore`, per-tab add/remove before each navigation |
 | `blobsave.rs` | Whole-file blob transfers (ADR-0009): token per transfer, tab check, order and size limits, container sniffing, temporary file and final name, idle sweep |
 | `places.rs` | Bookmarks and browsing history (`places.json`): visits, titles, filtered lists, address bar suggestions. Written by a background task a few seconds after a change, and on quit |
 | `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |

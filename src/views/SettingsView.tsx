@@ -240,7 +240,7 @@ export function SettingsView() {
           <span className="label-like">Filter lists</span>
           <div>
             <ul className="lists">
-              {blocker?.lists.map((l) => (
+              {blocker?.lists.filter((l) => !l.optional).map((l) => (
                 <li key={l.id}>
                   {l.downloaded ? <CircleCheck size={14} className="ok" /> : <CircleX size={14} className="muted" />}
                   <span>{l.name}</span>
@@ -251,8 +251,38 @@ export function SettingsView() {
             <button onClick={updateLists} disabled={blocker?.updating}>
               {blocker?.updating ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />} Update now
             </button>
+            {blocker?.fullUrlRules != null && (
+              <p className="muted small">
+                {blocker.fullUrlRules > 0
+                  ? `Full addresses are checked too: ${blocker.fullUrlRules.toLocaleString()} rules in the browser's own content blocker.`
+                  : "The browser's content blocker is getting ready."}
+              </p>
+            )}
           </div>
         </div>
+        {(["More", "Regional"] as const).map((group) => (
+          <div className="setting" key={group}>
+            <span className="label-like" id={`lists-${group}`}>{group === "More" ? "More lists" : "Regional lists"}</span>
+            <div role="group" aria-labelledby={`lists-${group}`} className="list-choices">
+              {blocker?.lists.filter((l) => l.optional && l.group === group).map((l) => (
+                <label className="switch" key={l.id}>
+                  <input
+                    type="checkbox"
+                    checked={draft.extraLists.includes(l.id)}
+                    onChange={(e) =>
+                      set("extraLists", e.target.checked ? [...draft.extraLists, l.id] : draft.extraLists.filter((x) => x !== l.id))
+                    }
+                  />
+                  {l.name}
+                  {l.enabled && l.downloaded ? <span className="muted small">· {timeAgo(l.updatedAt)}</span> : null}
+                </label>
+              ))}
+              {group === "More" && (
+                <p className="muted small">More lists block more, and can occasionally break a site: use "Allow ads on" for it. New lists are downloaded when you save.</p>
+              )}
+            </div>
+          </div>
+        ))}
       </section>
 
       <ToolsSettings draft={draft} set={set} />
