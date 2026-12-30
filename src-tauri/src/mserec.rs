@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use crate::blobsave::{file_stem, free_name};
 use crate::tools;
+use crate::state::Recover;
 
 pub const MAX_CHUNK: usize = 16 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 16 * 1024 * 1024 * 1024;
@@ -145,7 +146,7 @@ impl Recorders {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let work = out_dir.join(format!(".tdl-rec-{token}"));
         std::fs::create_dir(&work).map_err(|e| format!("Could not create a folder for the recording: {e}"))?;
-        self.map.lock().unwrap().insert(
+        self.map.locked().insert(
             token.clone(),
             Recording {
                 job_id: job_id.into(),
@@ -178,7 +179,7 @@ impl Recorders {
         mime: Option<&str>,
         data: &[u8],
     ) -> Result<Progress, Option<Failure>> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         match map.get(token) {
             Some(r) if r.tab == tab => {}
             _ => return Err(None),
@@ -249,7 +250,7 @@ impl Recorders {
 
     /// Takes a recording out to save it. Only the first caller gets it.
     pub fn take(&self, tab: Option<&str>, token: &str) -> Option<Recording> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         match map.get(token) {
             Some(r) if tab.is_none_or(|t| t == r.tab) => map.remove(token),
             _ => None,
@@ -258,19 +259,19 @@ impl Recorders {
 
     /// The token and tab of a job's recording.
     pub fn find_job(&self, job_id: &str) -> Option<(String, String)> {
-        let map = self.map.lock().unwrap();
+        let map = self.map.locked();
         map.iter().find(|(_, r)| r.job_id == job_id).map(|(k, r)| (k.clone(), r.tab.clone()))
     }
 
     /// Ends a recording and throws it away (the user cancelled, or DRM).
     pub fn discard(&self, token: &str) -> Option<String> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         map.contains_key(token).then(|| Self::fail(&mut map, token, "").job_id)
     }
 
     /// Recordings whose tab was closed: (token, job).
     pub fn orphans(&self, tab_open: impl Fn(&str) -> bool) -> Vec<String> {
-        let map = self.map.lock().unwrap();
+        let map = self.map.locked();
         map.iter().filter(|(_, r)| !tab_open(&r.tab)).map(|(k, _)| k.clone()).collect()
     }
 }

@@ -123,62 +123,65 @@ export const useApp = create<AppStore>((set, get) => ({
     initialized = true;
     debugLog("init: registering event listeners");
 
-    await listen<JobInfo>("job-updated", (e) => {
-      const prev = get().jobs[e.payload.id];
-      if (prev && (prev.rev ?? 0) > (e.payload.rev ?? 0)) return; // an older update arriving late
-      set((s) => ({ jobs: withJob(s.jobs, e.payload) }));
-      if (prev && prev.status !== e.payload.status) {
-        if (e.payload.status === "done") get().notify({ kind: "success", text: t("Downloaded: {title}", { title: e.payload.title }) });
-        if (e.payload.status === "error") get().notify({ kind: "error", text: t("Failed: {title}", { title: e.payload.title }) });
-      }
-    });
-    await listen<DetectedMedia>("media-detected", (e) => {
-      set((s) => ({ detected: [...s.detected.slice(-299), e.payload] }));
-    });
-    await listen<PickedVideo>("media-picked", (e) => set({ picked: e.payload }));
-    await listen<BrowserSnapshot>("browser-state", (e) => {
-      debugLog(`browser-state: ${e.payload.tabs.length} tab(s), active ${e.payload.active}`);
-      browserFromEvent = true;
-      set({ browser: e.payload });
-    });
-    await listen("places-changed", () => void get().refreshPlaces());
-    await listen<{ url: string }>("clipboard-link", (e) => {
-      const url = e.payload.url;
-      get().notify({
-        kind: "info",
-        text: t("You copied a video link: {url}", { url: shortUrl(url) }),
-        action: { label: t("Download it"), run: () => get().downloadLink(url) },
-      });
-    });
-    await listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload }));
-    await listen<ToolProgress>("tool-progress", (e) => {
-      const p = e.payload;
-      set((s) => ({ toolProgress: { ...s.toolProgress, [p.tool]: p } }));
-      if (p.stage === "done" || p.stage === "error") void get().refreshTools();
-    });
-    await listen<{ name: ToolName; version: string | null }>("tool-updated", (e) => {
-      const { name, version } = e.payload;
-      get().notify({ kind: "success", text: version ? t("{name} was updated to {version}", { name, version }) : t("{name} was updated", { name }) });
-      void get().refreshTools();
-    });
-    await listen<{ pageUrl: string; keySystem: string | null }>("drm-detected", (e) => {
-      set((s) => ({ drmPages: [...new Set([...s.drmPages, e.payload.pageUrl])] }));
-    });
-    await listen<BlockedNavigation>("navigation-blocked", (e) => {
-      const { url, reason } = e.payload;
-      const notify = get().notify;
-      if (reason === "malware") {
-        notify({ kind: "error", text: t("Blocked a dangerous site: {host}", { host: host(url) }) });
-      } else if (reason === "popup") {
-        notify({
+    // Registered together: one round trip instead of twelve before start-up.
+    await Promise.all([
+      listen<JobInfo>("job-updated", (e) => {
+        const prev = get().jobs[e.payload.id];
+        if (prev && (prev.rev ?? 0) > (e.payload.rev ?? 0)) return; // an older update arriving late
+        set((s) => ({ jobs: withJob(s.jobs, e.payload) }));
+        if (prev && prev.status !== e.payload.status) {
+          if (e.payload.status === "done") get().notify({ kind: "success", text: t("Downloaded: {title}", { title: e.payload.title }) });
+          if (e.payload.status === "error") get().notify({ kind: "error", text: t("Failed: {title}", { title: e.payload.title }) });
+        }
+      }),
+      listen<DetectedMedia>("media-detected", (e) => {
+        set((s) => ({ detected: [...s.detected.slice(-299), e.payload] }));
+      }),
+      listen<PickedVideo>("media-picked", (e) => set({ picked: e.payload })),
+      listen<BrowserSnapshot>("browser-state", (e) => {
+        debugLog(`browser-state: ${e.payload.tabs.length} tab(s), active ${e.payload.active}`);
+        browserFromEvent = true;
+        set({ browser: e.payload });
+      }),
+      listen("places-changed", () => void get().refreshPlaces()),
+      listen<{ url: string }>("clipboard-link", (e) => {
+        const url = e.payload.url;
+        get().notify({
           kind: "info",
-          text: t("Blocked a pop-up to {host}", { host: host(url) }),
-          action: { label: t("Open it"), run: () => void api.browserNavigate(url) },
+          text: t("You copied a video link: {url}", { url: shortUrl(url) }),
+          action: { label: t("Download it"), run: () => get().downloadLink(url) },
         });
-      } else if (reason === "download") {
-        notify({ kind: "warn", text: t("Blocked a file download from {host}. Only videos are downloaded.", { host: host(url) }) });
-      }
-    });
+      }),
+      listen<BlockerStatus>("blocker-status", (e) => set({ blocker: e.payload })),
+      listen<ToolProgress>("tool-progress", (e) => {
+        const p = e.payload;
+        set((s) => ({ toolProgress: { ...s.toolProgress, [p.tool]: p } }));
+        if (p.stage === "done" || p.stage === "error") void get().refreshTools();
+      }),
+      listen<{ name: ToolName; version: string | null }>("tool-updated", (e) => {
+        const { name, version } = e.payload;
+        get().notify({ kind: "success", text: version ? t("{name} was updated to {version}", { name, version }) : t("{name} was updated", { name }) });
+        void get().refreshTools();
+      }),
+      listen<{ pageUrl: string; keySystem: string | null }>("drm-detected", (e) => {
+        set((s) => ({ drmPages: [...new Set([...s.drmPages, e.payload.pageUrl])] }));
+      }),
+      listen<BlockedNavigation>("navigation-blocked", (e) => {
+        const { url, reason } = e.payload;
+        const notify = get().notify;
+        if (reason === "malware") {
+          notify({ kind: "error", text: t("Blocked a dangerous site: {host}", { host: host(url) }) });
+        } else if (reason === "popup") {
+          notify({
+            kind: "info",
+            text: t("Blocked a pop-up to {host}", { host: host(url) }),
+            action: { label: t("Open it"), run: () => void api.browserNavigate(url) },
+          });
+        } else if (reason === "download") {
+          notify({ kind: "warn", text: t("Blocked a file download from {host}. Only videos are downloaded.", { host: host(url) }) });
+        }
+      }),
+    ]);
 
     // Each answer is used on its own: one failing call doesn't lose the rest.
     // Events that arrived while waiting are newer than these lists, so they win.
@@ -210,9 +213,9 @@ export const useApp = create<AppStore>((set, get) => ({
   setView: (view) => set({ view }),
 
   // Toasts dismiss themselves (see Toasts.tsx), pausing while hovered or focused.
-  notify: (t) => {
+  notify: (toast) => {
     const id = ++toastId;
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { ...toast, id }] }));
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 

@@ -23,6 +23,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use crate::state::Recover;
 
 pub const MAX_CHUNK: usize = 8 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 4 * 1024 * 1024 * 1024;
@@ -136,7 +137,7 @@ impl Transfers {
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let part = dir.join(format!(".tdl-{token}.part"));
-        self.map.lock().unwrap().insert(
+        self.map.locked().insert(
             token.clone(),
             Transfer {
                 job_id: job_id.into(),
@@ -169,14 +170,14 @@ impl Transfers {
 
     /// Stops the transfer for a job (the user cancelled it).
     pub fn cancel_job(&self, job_id: &str) -> bool {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         let token = map.iter().find(|(_, t)| t.job_id == job_id).map(|(k, _)| k.clone());
         token.and_then(|t| Self::abort_token(&mut map, &t)).is_some()
     }
 
     /// Writes one chunk. Any problem ends the transfer (Err carries the job to fail).
     pub fn chunk(&self, tab: &str, token: &str, offset: u64, total: Option<u64>, data: &[u8]) -> Result<Progress, Option<Failure>> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         let Some(t) = map.get_mut(token) else { return Err(None) };
         // Another tab can't add to (or end) this transfer.
         if t.tab != tab {
@@ -219,7 +220,7 @@ impl Transfers {
     /// The page says it sent everything (`size` bytes), or failed (`error`).
     /// Returns the job id and the saved file.
     pub fn finish(&self, tab: &str, token: &str, size: u64, error: Option<&str>) -> Result<(String, PathBuf), Option<Failure>> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         match map.get(token) {
             Some(t) if t.tab == tab => {}
             _ => return Err(None),
@@ -248,7 +249,7 @@ impl Transfers {
 
     /// Drops transfers that stopped sending. Returns their jobs.
     pub fn sweep(&self, idle: Duration) -> Vec<Failure> {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         let stale: Vec<String> = map.iter().filter(|(_, t)| t.last.elapsed() > idle).map(|(k, _)| k.clone()).collect();
         stale
             .iter()

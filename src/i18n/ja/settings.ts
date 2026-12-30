@@ -85,6 +85,9 @@ export const settings = {
   "Looks up the sites the built-in browser opens over encrypted DNS-over-HTTPS, so your network can't see or change them. The provider sees them instead. If it can't be reached, pages won't load until you switch it off. Downloads by yt-dlp still use this computer's DNS.":
     "内蔵ブラウザが開くサイトを、暗号化された DNS-over-HTTPS で調べます。ネットワークから見られたり書き換えられたりしなくなる代わりに、プロバイダからは見えます。プロバイダに接続できないときは、オフにするまでページが読み込まれません。yt-dlp のダウンロードには引き続きこのコンピュータの DNS を使います。",
   "Allow ads on": "広告を許可するサイト",
+  "Allow pop-ups on": "ポップアップを許可するサイト",
+  "One site per line. Its pages can open pop-ups, as new tabs. Dangerous sites are still blocked.":
+    "1 行に 1 サイトです。そのサイトのページはポップアップを新しいタブとして開けます。危険なサイトは引き続きブロックされます。",
   "One site per line. Malware blocking still applies there.": "1 行に 1 サイトです。マルウェアのブロックはそこでも有効です。",
   "Filter lists": "フィルタリスト",
   ads: "広告",

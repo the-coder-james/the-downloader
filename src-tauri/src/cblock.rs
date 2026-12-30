@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
 use crate::state::AppState;
+use crate::state::Recover;
 
 /// WebKit's limit per compiled list.
 pub const MAX_RULES: usize = 150_000;
@@ -129,7 +130,7 @@ pub fn rebuild(app: &AppHandle) {
 pub fn apply(app: &AppHandle, label: &str, url: &str) {
     let want = wanted(app, url);
     {
-        let mut applied = APPLIED.lock().unwrap();
+        let mut applied = APPLIED.locked();
         let map = applied.get_or_insert_with(HashMap::new);
         if map.get(label) == Some(&want) {
             return;
@@ -142,16 +143,16 @@ pub fn apply(app: &AppHandle, label: &str, url: &str) {
 
 /// Re-applies to every open tab (after a rebuild or a settings change).
 pub fn apply_all(app: &AppHandle) {
-    APPLIED.lock().unwrap().take();
+    APPLIED.locked().take();
     let state = app.state::<AppState>();
-    let tabs: Vec<(String, String)> = state.browser.lock().unwrap().tabs.iter().map(|t| (t.id.clone(), t.url.clone())).collect();
+    let tabs: Vec<(String, String)> = state.browser.locked().tabs.iter().map(|t| (t.id.clone(), t.url.clone())).collect();
     for (label, url) in tabs {
         apply(app, &label, &url);
     }
 }
 
 pub fn forget(label: &str) {
-    if let Some(map) = APPLIED.lock().unwrap().as_mut() {
+    if let Some(map) = APPLIED.locked().as_mut() {
         map.remove(label);
     }
 }

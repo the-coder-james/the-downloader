@@ -16,6 +16,7 @@ use crate::state::{AppState, Stop};
 use crate::tools::{self, ToolStatus};
 use crate::ytdlp::{self, ProbeRequest, ProbeResult};
 use crate::{browser, clipboard, history};
+use crate::state::{Recover, RecoverRw};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -33,7 +34,7 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, mut settings: S
     // Compare with what was in use before storing the new settings, so each
     // change is seen even when several change in one save.
     let changes = settings::Changes::between(&state.settings(), &settings);
-    *state.settings.write().unwrap() = settings.clone();
+    *state.settings.write_lock() = settings.clone();
     if changes.browser_mode {
         // Tabs and the browser window can't move between modes: close them.
         browser::close_all(&app);
@@ -126,7 +127,7 @@ pub fn start_downloads(app: AppHandle, requests: Vec<DownloadRequest>) -> CmdRes
 #[tauri::command]
 pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<JobInfo> {
     let request = {
-        let jobs = state.jobs.lock().unwrap();
+        let jobs = state.jobs.locked();
         let job = jobs.get(&id).ok_or("No such download")?;
         if !job.info.is_finished() {
             return Err("This download is still running".into());
@@ -137,7 +138,7 @@ pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) ->
         job.info.request()
     };
     let info = jobs::start(&app, request)?;
-    state.jobs.lock().unwrap().remove(&id);
+    state.jobs.locked().remove(&id);
     history::save(&app);
     Ok(info)
 }
@@ -145,7 +146,7 @@ pub fn retry_download(app: AppHandle, state: State<'_, AppState>, id: String) ->
 #[tauri::command]
 pub fn remove_job(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     {
-        let mut jobs = state.jobs.lock().unwrap();
+        let mut jobs = state.jobs.locked();
         if jobs.get(&id).is_some_and(|j| !j.info.is_finished()) {
             return Err("Cancel the download first".into());
         }
@@ -158,7 +159,7 @@ pub fn remove_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Cmd
 /// The saved file of a finished job. Paths come from the job itself, never
 /// from the UI, so these commands can only open files the app downloaded.
 fn job_file(state: &AppState, id: &str) -> CmdResult<std::path::PathBuf> {
-    let jobs = state.jobs.lock().unwrap();
+    let jobs = state.jobs.locked();
     let path = jobs.get(id).and_then(|j| j.info.file_path.clone()).ok_or("This download has no file")?;
     let path = std::path::PathBuf::from(path);
     // Never a network share: even checking one can send the user's Windows
@@ -187,7 +188,7 @@ pub fn reveal_file(app: AppHandle, state: State<'_, AppState>, id: String) -> Cm
 #[tauri::command]
 pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let (running, blob, player, orphaned) = {
-        let mut jobs = state.jobs.lock().unwrap();
+        let mut jobs = state.jobs.locked();
         let job = jobs.get_mut(&id).ok_or("No such download")?;
         // yt-dlp jobs stop through their channel. If nothing listens any
         // more (its task is gone), the job is marked cancelled here.
@@ -212,7 +213,6 @@ pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -
             j.status = jobs::JobStatus::Cancelled;
             j.finished_at = Some(crate::state::now_ms());
         });
-        history::save(&app);
     }
     Ok(())
 }
@@ -221,7 +221,7 @@ pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -
 #[tauri::command]
 pub fn stop_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let player = {
-        let mut jobs = state.jobs.lock().unwrap();
+        let mut jobs = state.jobs.locked();
         let job = jobs.get_mut(&id).ok_or("No such download")?;
         if !job.info.live && !job.info.player {
             return Err("Only recordings can be stopped and kept".into());
@@ -288,20 +288,19 @@ pub fn save_player_recording(app: &AppHandle, rec: crate::mserec::Recording) {
             Ok(_) => log::info!("job {id} done (recorded from the player)"),
             Err(e) => log::warn!("job {id}: saving a player recording failed: {e}"),
         }
-        history::save(&app);
     });
 }
 
 #[tauri::command]
 pub fn list_jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
-    let mut list: Vec<JobInfo> = state.jobs.lock().unwrap().values().map(|j| j.info.clone()).collect();
+    let mut list: Vec<JobInfo> = state.jobs.locked().values().map(|j| j.info.clone()).collect();
     list.sort_by_key(|j| std::cmp::Reverse(j.created_at));
     list
 }
 
 #[tauri::command]
 pub fn clear_finished(app: AppHandle, state: State<'_, AppState>) {
-    state.jobs.lock().unwrap().retain(|_, j| !j.info.is_finished());
+    state.jobs.locked().retain(|_, j| !j.info.is_finished());
     history::save(&app);
 }
 
@@ -320,13 +319,13 @@ pub async fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> CmdResul
     let tools = tools::status(&app, &s).await;
     let blocker = state.blocker.status();
     let (total, failed, running) = {
-        let jobs = state.jobs.lock().unwrap();
+        let jobs = state.jobs.locked();
         let failed = jobs.values().filter(|j| j.info.status == jobs::JobStatus::Error).count();
         let running = jobs.values().filter(|j| !j.info.is_finished()).count();
         (jobs.len(), failed, running)
     };
     let recent_errors: Vec<String> = {
-        let jobs = state.jobs.lock().unwrap();
+        let jobs = state.jobs.locked();
         let mut errs: Vec<&JobInfo> = jobs.values().map(|j| &j.info).filter(|j| j.status == jobs::JobStatus::Error).collect();
         errs.sort_by_key(|j| std::cmp::Reverse(j.created_at));
         errs.iter()
@@ -389,6 +388,13 @@ fn os_version() -> String {
         }
     }
     "unknown version".into()
+}
+
+/// A video thumbnail as a `data:` URL, fetched through the app's proxy (the
+/// main window loads nothing from the internet itself).
+#[tauri::command]
+pub async fn thumbnail(state: State<'_, AppState>, url: String) -> CmdResult<String> {
+    crate::thumbs::fetch(&url, state.proxy_port).await
 }
 
 /// The UI tells which language it is shown in ("en" or "ja").
@@ -554,12 +560,12 @@ pub async fn browser_open_external(app: AppHandle) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn list_detected(state: State<'_, AppState>) -> Vec<DetectedMedia> {
-    state.detected.lock().unwrap().clone()
+    state.detected.locked().clone()
 }
 
 #[tauri::command]
 pub fn clear_detected(state: State<'_, AppState>) {
-    state.detected.lock().unwrap().clear();
+    state.detected.locked().clear();
 }
 
 // ---------- bookmarks & history ----------
@@ -637,21 +643,8 @@ pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_u
     let request = DownloadRequest {
         url: page.clone(),
         title: Some(if title.is_empty() { "Video from the page".into() } else { title.clone() }),
-        thumbnail: None,
-        referer: None,
-        format_id: None,
-        format_needs_audio: None,
         quality: Some("best".into()),
-        subtitles: vec![],
-        audio_language: None,
-        subfolder: None,
-        live_from_start: false,
-        engine: None,
-        trim_start: None,
-        trim_end: None,
-        compat: None,
-        exact_cut: false,
-        start_at: None,
+        ..Default::default()
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.blob = true;
@@ -660,7 +653,7 @@ pub fn blob_save(app: AppHandle, state: State<'_, AppState>, tab: String, blob_u
 
     let dir = std::path::PathBuf::from(state.settings().download_dir);
     let token = state.blob_saves.begin(&id, &tab, &dir, &title)?;
-    state.jobs.lock().unwrap().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
+    state.jobs.locked().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
     jobs::emit(&app, &info);
     history::save(&app);
     log::info!("job {id}: saving a blob from tab {tab}");
@@ -701,7 +694,8 @@ fn body_bytes<'a>(request: &'a tauri::ipc::Request<'_>, max: usize) -> CmdResult
 
 /// One chunk of a blob, as raw bytes. Headers: `Tdl-Token`, `Tdl-Offset`,
 /// and `Tdl-Total` (the whole size) on the first chunk.
-#[tauri::command]
+// Off the main thread: it writes to disk (up to 8 MB per call).
+#[tauri::command(async)]
 pub fn blob_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<()> {
     from_browser(&webview)?;
     let token = header(&request, "tdl-token").ok_or("not allowed")?;
@@ -722,7 +716,6 @@ pub fn blob_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, 
         Err(Some(f)) => {
             log::warn!("job {}: blob refused: {}", f.job_id, f.reason);
             jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
-            history::save(&app);
             Err("refused".into())
         }
         Err(None) => Err("not allowed".into()),
@@ -730,7 +723,8 @@ pub fn blob_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, 
 }
 
 /// The page sent the whole blob (`size` bytes), or could not read it.
-#[tauri::command]
+// Off the main thread: it writes to disk (up to 8 MB per call).
+#[tauri::command(async)]
 pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, token: String, size: f64, error: Option<String>) -> CmdResult<()> {
     from_browser(&webview)?;
     let size = if size.is_finite() && size >= 0.0 { size as u64 } else { 0 };
@@ -745,13 +739,11 @@ pub fn blob_done(app: AppHandle, webview: Webview, state: State<'_, AppState>, t
                 j.file_path = Some(path.to_string_lossy().into_owned());
                 j.finished_at = Some(crate::state::now_ms());
             });
-            history::save(&app);
             Ok(())
         }
         Err(Some(f)) => {
             log::warn!("job {}: blob failed: {}", f.job_id, f.reason);
             jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
-            history::save(&app);
             Ok(())
         }
         Err(None) => Err("not allowed".into()),
@@ -821,7 +813,11 @@ pub fn companion_status() -> Vec<crate::companion::BrowserTarget> {
 /// Registers the app with every browser found (or one, by id).
 #[tauri::command]
 pub fn companion_connect(app: AppHandle, id: Option<String>) -> CmdResult<Vec<crate::companion::BrowserTarget>> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::companion::app_path()?;
+    // Browsers would run whatever is at this path later.
+    if let Some(why) = crate::companion::unsafe_location(&exe) {
+        return Err(why.into());
+    }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let mut errors = Vec::new();
     for t in crate::companion::browsers().iter().filter(|t| t.present && id.as_deref().is_none_or(|i| i == t.id)) {
@@ -944,21 +940,8 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
     let request = DownloadRequest {
         url: page,
         title: Some(if title.is_empty() { "Recording from the player".into() } else { title.clone() }),
-        thumbnail: None,
-        referer: None,
-        format_id: None,
-        format_needs_audio: None,
         quality: Some("best".into()),
-        subtitles: vec![],
-        audio_language: None,
-        subfolder: None,
-        live_from_start: false,
-        engine: None,
-        trim_start: None,
-        trim_end: None,
-        compat: None,
-        exact_cut: false,
-        start_at: None,
+        ..Default::default()
     };
     let mut info = JobInfo::new(&id, &request, "best");
     info.player = true;
@@ -968,7 +951,7 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
 
     let dir = std::path::PathBuf::from(state.settings().download_dir);
     let token = state.recorders.begin(&id, &tab, &dir, &title)?;
-    state.jobs.lock().unwrap().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
+    state.jobs.locked().insert(id.clone(), crate::state::Job { info: info.clone(), cancel: None, pid: None });
     jobs::emit(&app, &info);
     history::save(&app);
     log::info!("job {id}: recording from the player in tab {tab}");
@@ -989,7 +972,8 @@ pub fn mse_record_start(app: AppHandle, state: State<'_, AppState>, tab: String,
 
 /// One appended buffer, as raw bytes. Headers: `Tdl-Token`, `Tdl-Track`
 /// (0, 1...), `Tdl-Kind` ("init" or "media"), `Tdl-Mime` with an init.
-#[tauri::command]
+// Off the main thread: it writes to disk (up to 8 MB per call).
+#[tauri::command(async)]
 pub fn mse_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<()> {
     from_browser(&webview)?;
     let token = header(&request, "tdl-token").ok_or("not allowed")?;
@@ -1008,7 +992,6 @@ pub fn mse_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, r
         Err(Some(f)) => {
             log::warn!("job {}: recording refused: {}", f.job_id, f.reason);
             jobs::set(&app, &f.job_id, |j| j.fail(&f.reason));
-            history::save(&app);
             Err("refused".into())
         }
         Err(None) => Err("not allowed".into()),
@@ -1018,14 +1001,14 @@ pub fn mse_chunk(app: AppHandle, webview: Webview, state: State<'_, AppState>, r
 /// The page ended the recording: "ended" (the player reached the end of
 /// the stream), "stopped" (the user stopped it), or "drm" (the video uses
 /// EME, so nothing is kept).
-#[tauri::command]
+// Off the main thread: it writes to disk (up to 8 MB per call).
+#[tauri::command(async)]
 pub fn mse_end(app: AppHandle, webview: Webview, state: State<'_, AppState>, token: String, reason: String) -> CmdResult<()> {
     from_browser(&webview)?;
     let rec = state.recorders.take(Some(webview.label()), &token).ok_or("not allowed")?;
     if reason == "drm" {
         let _ = std::fs::remove_dir_all(&rec.work);
         jobs::set(&app, &rec.job_id, |j| j.fail(crate::mserec::DRM_REASON));
-        history::save(&app);
         return Ok(());
     }
     save_player_recording(&app, rec);
@@ -1047,6 +1030,11 @@ fn from_browser(webview: &Webview) -> CmdResult<()> {
 #[tauri::command]
 pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>, report: MediaReport) -> CmdResult<()> {
     from_browser(&webview)?;
+    // A page can call this in a loop: each tab gets a burst, then a rate.
+    static REPORTS: std::sync::LazyLock<std::sync::Mutex<detect::ReportLimiter>> = std::sync::LazyLock::new(Default::default);
+    if !REPORTS.locked().allow(webview.label(), std::time::Instant::now()) {
+        return Ok(());
+    }
     let (mut page_url, page_title) = browser::page_of(&app, webview.label());
     if page_url.is_empty() {
         page_url = webview.url().map(|u| u.to_string()).unwrap_or_default();
@@ -1054,7 +1042,7 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
 
     match report.kind.as_str() {
         "stream" | "element" => {
-            let added = detect::record(&mut state.detected.lock().unwrap(), &report, &page_url, &page_title);
+            let added = detect::record(&mut state.detected.locked(), &report, &page_url, &page_title);
             if let Some(entry) = added {
                 log::info!(
                     "found {} on {} (tab {})",
@@ -1081,12 +1069,12 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
             }
             // Record the clicked element's own URL first, if it is a real file.
             let _ = detect::record(
-                &mut state.detected.lock().unwrap(),
+                &mut state.detected.locked(),
                 &MediaReport { kind: "element".into(), ..report_clone(&report) },
                 &page_url,
                 &page_title,
             );
-            let mut picked = detect::picked(&state.detected.lock().unwrap(), &report, &page_url, &page_title);
+            let mut picked = detect::picked(&state.detected.locked(), &report, &page_url, &page_title);
             picked.tab = Some(webview.label().to_string());
             let _ = app.emit_to("main", "media-picked", picked);
             if webview.window().is_focused().unwrap_or(false) {
@@ -1112,20 +1100,7 @@ pub fn report_media(app: AppHandle, webview: Webview, state: State<'_, AppState>
 }
 
 fn report_clone(r: &MediaReport) -> MediaReport {
-    MediaReport {
-        kind: r.kind.clone(),
-        url: r.url.clone(),
-        mime: r.mime.clone(),
-        frame_url: r.frame_url.clone(),
-        title: r.title.clone(),
-        candidates: None,
-        is_blob: r.is_blob,
-        width: r.width,
-        height: r.height,
-        duration: r.duration,
-        blob_url: r.blob_url.clone(),
-        mse_url: r.mse_url.clone(),
-    }
+    MediaReport { candidates: None, ..r.clone() }
 }
 
 #[derive(Serialize)]
@@ -1138,9 +1113,15 @@ pub struct PageConfig {
 }
 
 #[tauri::command]
-pub fn page_config(webview: Webview, state: State<'_, AppState>) -> CmdResult<PageConfig> {
+pub fn page_config(webview: Webview, state: State<'_, AppState>, frame_url: Option<String>) -> CmdResult<PageConfig> {
     from_browser(&webview)?;
-    let url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+    // An embedded frame asks (through the top frame) for its own address's
+    // element-hiding rules; the filter lists are public, so any is fine.
+    let url = frame_url
+        .as_deref()
+        .and_then(detect::clean_url)
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| webview.url().map(|u| u.to_string()).unwrap_or_default());
     Ok(PageConfig {
         css: state.blocker.cosmetic_css(&url),
         overlay: state.settings().show_overlay,

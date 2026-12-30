@@ -607,6 +607,9 @@ pub fn describe_postprocessor(name: &str) -> String {
             "Fixing the file".into()
         }
         "VideoConvertor" | "VideoRemuxer" => "Converting video".into(),
+        "FFmpegSubtitlesConvertor" => "Converting subtitles".into(),
+        "FFmpegEmbedSubtitle" => "Adding subtitles".into(),
+        "FFmpegMetadata" | "EmbedThumbnail" => "Adding details".into(),
         "MoveFiles" => "Saving".into(),
         "" | "NA" => "Processing".into(),
         other => other.to_string(),

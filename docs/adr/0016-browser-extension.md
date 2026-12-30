@@ -22,6 +22,8 @@ Many people would rather keep their usual browser, with its sign-ins, than brows
   - Windows: an HKCU registry key pointing at the file, written with `reg.exe`, untested here.
 
   "Disconnect" removes only that file or key. Other extensions' registrations are never touched.
+
+  The path registered is the app's binary, or on Linux the `.AppImage` file itself (its binary lives in a temporary mount). The app refuses to register from a temporary place, a mounted disk image or a translocated app, where another program could later sit at that path, and asks the user to move the app first. At start-up, release builds point registrations that name another copy of the app at this one (only the app's own registration, only in browsers it is connected to).
 - **Getting the extension:** for now "Show the extension folder" (bundled with the app as a resource), then "Load unpacked" or "Load Temporary Add-on". Publishing to the stores gives the extension a store-assigned ID, which must then be added to the registration.
 
 ## Consequences

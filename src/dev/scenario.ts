@@ -481,3 +481,29 @@ export async function runLangScenario(safeUrl: string, badUrl: string) {
     step("done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=thumbs: opens a local page (so its host is one the user
+ * opened), then asks for thumbnails through Rust: an image on that host, a
+ * page that isn't an image, and the same image on a host the user didn't open.
+ */
+export async function runThumbScenario(pageUrl: string) {
+  const step = (s: string) => debugLog(`thumbs: ${s}`);
+  const ask = (url: string) =>
+    api.thumbnail(url).then(
+      (d) => `ok ${d.slice(0, 23)}… (${d.length} chars)`,
+      (e) => `refused: ${String(e)}`,
+    );
+  try {
+    await useApp.getState().openBrowser(pageUrl);
+    await wait(2000);
+    const base = pageUrl.replace(/\/$/, "");
+    step(`image on the opened host: ${await ask(`${base}/thumb.jpg`)}`);
+    step(`a page, not an image: ${await ask(`${base}/index.html`)}`);
+    step(`same image, host not opened: ${await ask(base.replace("127.0.0.1", "localhost") + "/thumb.jpg")}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    step("done");
+  }
+}

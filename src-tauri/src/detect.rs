@@ -24,7 +24,7 @@ pub struct DetectedMedia {
 
 /// What the injected script sends. Everything in it comes from an untrusted
 /// page, so it is validated before use.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaReport {
     /// "stream" (seen on the network), "element" (a <video>/<audio> src) or "picked" (user clicked)
@@ -190,6 +190,34 @@ pub struct PickLimiter {
     last: std::collections::HashMap<String, std::time::Instant>,
 }
 
+/// Limits all page reports per tab: a burst of `REPORT_BURST`, then
+/// `REPORT_RATE` per second. A page that sends found-media reports in a loop
+/// (each new address reaches the UI as an event) is held to that.
+#[derive(Default)]
+pub struct ReportLimiter {
+    buckets: std::collections::HashMap<String, (f64, std::time::Instant)>,
+}
+
+pub const REPORT_BURST: f64 = 200.0;
+pub const REPORT_RATE: f64 = 20.0;
+
+impl ReportLimiter {
+    pub fn allow(&mut self, tab: &str, now: std::time::Instant) -> bool {
+        if self.buckets.len() > 64 {
+            // Tabs come and go: forget the ones that are full again.
+            self.buckets.retain(|_, (tokens, at)| *tokens + now.duration_since(*at).as_secs_f64() * REPORT_RATE < REPORT_BURST);
+        }
+        let (tokens, at) = self.buckets.entry(tab.to_string()).or_insert((REPORT_BURST, now));
+        *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * REPORT_RATE).min(REPORT_BURST);
+        *at = now;
+        if *tokens < 1.0 {
+            return false;
+        }
+        *tokens -= 1.0;
+        true
+    }
+}
+
 /// One pick per tab in this time.
 pub const PICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -296,6 +324,18 @@ mod tests {
         let picked = picked(&list, &MediaReport { kind: "picked".into(), url: Some("http://10.0.0.1/v.mp4".into()), frame_url: Some("http://10.0.0.1/".into()), ..report("http://10.0.0.1/v.mp4") }, "https://site.test/", "");
         assert_eq!(picked.direct_url, None);
         assert_eq!(picked.frame_url, "https://site.test/");
+    }
+
+    #[test]
+    fn limits_reports_per_tab() {
+        let mut l = ReportLimiter::default();
+        let t0 = std::time::Instant::now();
+        let burst = (0..1000).filter(|_| l.allow("tab-1", t0)).count();
+        assert_eq!(burst as f64, REPORT_BURST, "a burst, then nothing");
+        assert!(l.allow("tab-2", t0), "other tabs have their own");
+        let later = t0 + std::time::Duration::from_secs(1);
+        let refilled = (0..1000).filter(|_| l.allow("tab-1", later)).count();
+        assert_eq!(refilled as f64, REPORT_RATE, "then the rate per second");
     }
 
     #[test]

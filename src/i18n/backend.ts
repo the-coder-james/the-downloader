@@ -46,6 +46,9 @@ const EXACT: Record<string, string> = {
   "Converting audio": "音声を変換中",
   "Fixing the file": "ファイルを修正中",
   "Converting video": "動画を変換中",
+  "Converting subtitles": "字幕を変換中",
+  "Adding subtitles": "字幕を追加中",
+  "Adding details": "情報を追加中",
   Saving: "保存中",
   Processing: "処理中",
   "Stopped when the app closed. Retry to start it again.": "アプリの終了時に停止しました。再試行すると再開します。",
@@ -69,6 +72,11 @@ const EXACT: Record<string, string> = {
   "Cancel the download first": "先にダウンロードをキャンセルしてください",
   "Could not save the recording.": "録画を保存できませんでした。",
   "No such tab": "そのタブはありません",
+  "The tab was closed": "タブは閉じられました",
+  "The Downloader is running from a temporary place. Move it into your Applications folder (or a folder of your own), open it from there, then connect again.":
+    "The Downloader が一時的な場所から実行されています。「アプリケーション」フォルダ（または自分のフォルダ）に移動し、そこから開いてから、もう一度接続してください。",
+  "The Downloader is running from a disk image. Drag it into your Applications folder, open it from there, then connect again.":
+    "The Downloader がディスクイメージから実行されています。「アプリケーション」フォルダにドラッグし、そこから開いてから、もう一度接続してください。",
   "Nothing was recorded. Play the video while the recording runs.": "何も録画されませんでした。録画中は動画を再生してください。",
   "Nothing was recorded.": "何も録画されませんでした。",
   "Only recordings can be stopped and kept": "停止して保存できるのは録画だけです",
@@ -120,6 +128,8 @@ const EXACT: Record<string, string> = {
   "No page is open": "ページが開かれていません",
   "The published checksum file is not valid": "公開されているチェックサムファイルが正しくありません",
   "N_m3u8DL-RE could not download this stream.": "N_m3u8DL-RE はこのストリームをダウンロードできませんでした。",
+  "Part of this stream could not be checked for DRM, so it was not downloaded.":
+    "このストリームの一部で DRM の有無を確認できなかったため、ダウンロードしませんでした。",
   "The recorded tracks could not be joined into one file.": "録画したトラックを 1 つのファイルにまとめられませんでした。",
   "This site has no address": "このサイトにはアドレスがありません",
   "The DNS answer could not be read": "DNS の応答を読み取れませんでした",

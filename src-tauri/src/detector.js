@@ -56,7 +56,7 @@
   // app gives IPC to the top frame only, but a video saved or recorded from
   // a cross-origin player lives in its iframe. Rust checks every one of them
   // (transfer token, tab, order and size), so relaying adds no power.
-  var RELAYED = { blob_chunk: 1, blob_done: 1, mse_chunk: 1, mse_end: 1 };
+  var RELAYED = { blob_chunk: 1, blob_done: 1, mse_chunk: 1, mse_end: 1, page_config: 1 };
 
   function call(cmd, payload, options) {
     var t = window.__TAURI_INTERNALS__;
@@ -756,7 +756,8 @@
   }
 
   function loadPageConfig() {
-    invoke('page_config', {})
+    // Frames ask for their own address's element-hiding rules.
+    invoke('page_config', isTop ? {} : { frameUrl: location.href })
       .then(function (cfg) {
         if (!cfg) return;
         overlayEnabled = cfg.overlay !== false;
@@ -771,6 +772,8 @@
       })
       .catch(function () {});
   }
+
+  if (!isTop) loadPageConfig();
 
   if (isTop) {
     loadPageConfig();

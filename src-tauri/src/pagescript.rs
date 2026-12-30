@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 use crate::state::AppState;
+use crate::state::Recover;
 
 /// Marks our script, so it can be found and replaced.
 const MARKER: &str = "/*tdl-scriptlets*/";
@@ -38,7 +39,7 @@ pub fn apply(app: &AppHandle, label: &str, url: &str) {
     let js = app.state::<AppState>().blocker.scriptlet_js(url);
     let h = hash(&js);
     {
-        let mut applied = APPLIED.lock().unwrap();
+        let mut applied = APPLIED.locked();
         let map = applied.get_or_insert_with(HashMap::new);
         // Nothing before and nothing now, or the same script: no change.
         if map.get(label).copied().unwrap_or(hash("")) == h {
@@ -60,12 +61,12 @@ pub fn initial(app: &AppHandle, label: &str, url: &str) -> Option<String> {
         return None;
     }
     let js = app.state::<AppState>().blocker.scriptlet_js(url);
-    APPLIED.lock().unwrap().get_or_insert_with(HashMap::new).insert(label.to_string(), hash(&js));
+    APPLIED.locked().get_or_insert_with(HashMap::new).insert(label.to_string(), hash(&js));
     (!js.is_empty()).then(|| wrap(&js))
 }
 
 pub fn forget(label: &str) {
-    if let Some(map) = APPLIED.lock().unwrap().as_mut() {
+    if let Some(map) = APPLIED.locked().as_mut() {
         map.remove(label);
     }
 }

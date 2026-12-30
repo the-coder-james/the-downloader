@@ -5,6 +5,7 @@ import { PRESETS, bytes, duration, formatLabel, languageName, parseTime, presetL
 import { lang, plural, t } from "../i18n";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
+import { Thumb } from "./Thumb";
 import { PlaylistCard } from "./PlaylistCard";
 
 
@@ -120,11 +121,7 @@ function VideoCard({ result, onQueued }: Props) {
     <div className="probe-card">
       <div className="probe-head">
         <div className="thumb">
-          {result.thumbnail ? (
-            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" />
-          ) : (
-            <Film size={32} aria-hidden />
-          )}
+          <Thumb url={result.thumbnail} fallback={<Film size={32} aria-hidden />} />
           {result.duration ? <span className="thumb-time">{duration(result.duration)}</span> : null}
         </div>
         <div className="probe-meta">

@@ -23,6 +23,7 @@ mod safebrowsing;
 mod scriptlets;
 mod settings;
 mod state;
+mod thumbs;
 mod tools;
 mod ytdlp;
 
@@ -37,6 +38,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 use crate::blocker::Blocker;
 use crate::managed::Tool;
 use crate::state::{now_ms, AppState, Job, Slots};
+use crate::state::Recover;
 
 pub fn run() {
     // Crashes are saved as local reports (never sent).
@@ -60,7 +62,9 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Its link-click script would run in web tabs too, where opening is
+        // denied: target=_blank links would break. The app opens links itself.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle().clone();
@@ -167,6 +171,14 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 let app_handle = handle.clone();
                 let version = app.package_info().version.to_string();
+                // Registrations that name another copy of the app (it moved,
+                // or an AppImage mount changed): point them here. Release
+                // builds only, so a development build never takes over the
+                // installed app's registrations.
+                if !cfg!(debug_assertions) {
+                    let refresh_dir = dir.clone();
+                    std::thread::spawn(move || companion::refresh(&refresh_dir));
+                }
                 let started = tauri::async_runtime::block_on(companion::serve(dir, version, move |req| {
                     commands::from_extension(&app_handle, req)
                 }));
@@ -219,8 +231,8 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(Duration::from_secs(10)).await;
                     for f in app_handle.state::<AppState>().blob_saves.sweep(blobsave::IDLE_LIMIT) {
+                        // Finishing the job saves the history.
                         jobs::set(&app_handle, &f.job_id, |j| j.fail(&f.reason));
-                        history::save(&app_handle);
                     }
                     // A recording whose tab was closed: save what it has.
                     let state = app_handle.state::<AppState>();
@@ -279,6 +291,7 @@ pub fn run() {
             commands::blob_done,
             commands::mse_record_start,
             commands::set_ui_language,
+            commands::thumbnail,
             commands::crash_reports,
             commands::report_ui_crash,
             commands::open_crash_folder,
@@ -336,7 +349,7 @@ pub fn run() {
                         companion::stop(&dir);
                     }
                     // Don't leave yt-dlp or its ffmpeg running (live recordings never end).
-                    for pid in state.jobs.lock().unwrap().values().filter_map(|j| j.pid) {
+                    for pid in state.jobs.locked().values().filter_map(|j| j.pid) {
                         tools::kill_tree(pid);
                     }
                     // Then the cookie files of those downloads (their guards never drop).
@@ -359,7 +372,9 @@ async fn auto_update_ytdlp(app: &tauri::AppHandle) {
         return;
     }
     match managed::check_update(app, Tool::YtDlp).await {
-        Ok(true) if state.slots.active() == 0 => {
+        Ok(true) => {
+            // Only when no download runs, and none starts until it is replaced.
+            let Some(_hold) = state.slots.hold_if_idle() else { return };
             log::info!("a new yt-dlp is out; updating");
             if let Ok(version) = managed::install(app, Tool::YtDlp).await {
                 let _ = app.emit_to(

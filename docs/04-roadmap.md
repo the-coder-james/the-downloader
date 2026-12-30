@@ -29,7 +29,7 @@ gantt
   - **Settings**: folder, quality, file types, cookie source, protection, tool paths and versions, list updates.
 - 22 automated tests; clippy and TypeScript clean; checked against real yt-dlp output and the real filter lists.
 
-**Not yet verified by hand:** clicking through the app's windows (link download, browser detection, the pick dialog) on any OS. Only the parts were tested: unit and socket tests, yt-dlp's real output, app start-up, and blocking with the real lists. See the manual checklist in [06-development.md](06-development.md#manual-test-checklist).
+**Verified since:** the app's flows have been checked in the real app on macOS with scripted scenarios (`TDL_DEV_SCENARIO`, see [06-development.md](06-development.md)), and CI builds and tests it on macOS, Windows and Linux. Still to do: clicking through the app by hand on Windows and Linux, using the [manual checklist](06-development.md#manual-test-checklist).
 
 ## Phase 1: ship-ready MVP (≈ 4 weeks), in progress
 
@@ -168,6 +168,29 @@ A security audit and a QA review, with reports in `docs/reports-audits/` (not in
 | SEC-16: saving or recording from a cross-origin player could not work in the app (iframes have no IPC) | ✅ Fixed: the iframe relays its save and record calls through the top frame (only those four commands; Rust checks each). Real-app check: a blob from a player on another origin was saved, all 95,702 bytes |
 | The remaining Lows (SEC-05, SEC-08, SEC-10, SEC-13, SEC-15, SEC-17) | ⏳ Later |
 | First CI run (2026-12-30): `cargo audit` found RUSTSEC-2026-0724, -0740 and -0741 (D-Bus messages that cut a program off or use up memory) in Linux-only `zbus`/`zvariant`; three tests failed on Windows only | ✅ Fixed: `zbus` 5.19.2 and `zvariant` 5.15.2; `keyring` 3 (whose Linux store needed `zbus` 4, with no fix) replaced by `keyring-core` and the per-system stores; the tests use paths and file names that hold on Windows, and `.gitattributes` keeps the signed test files byte-exact. The "unmaintained" notices (SEC-14) remain as warnings |
+
+## Hardening (2026-12-30, branch `hardening`)
+
+The rest of the review, and small improvements:
+
+| Item | Status |
+|---|---|
+| Downloads start in the order they were asked for; a cancelled wait keeps no slot (CR-13); the weekly yt-dlp update holds new downloads while it replaces the file (CR-27) | ✅ Slots rebuilt as a fair queue, tested |
+| One panic no longer breaks every later command through a poisoned lock (CR-17) | ✅ All locks recover |
+| Receiving files from pages no longer blocks the UI's main thread (CR-15); duplicate history writes removed (CR-19); duplicated request code (CR-18) | ✅ |
+| Cancel during the second engine's DRM check acts at once (CR-28); a tab closed while it opens leaves no stray view (CR-12) | ✅ |
+| yt-dlp's output handling extracted and tested with scripted output (T-10); progress resumes after a step yt-dlp runs before downloading, and more steps have plain names (CR-11) | ✅ |
+| Scheduled downloads count down (CR-23); the UI registers its listeners in one go (CR-25) | ✅ |
+| Tests: history loading (T-05), tabs (T-15), download slots (T-13), a flaky process-tree test fixed | ✅ T-06 (forced save race) and T-11 (fake yt-dlp end to end) not done: the snapshot-under-lock design already rules out T-06's race, and T-11 needs a bigger refactor |
+| SEC-05: extension registrations never name a temporary place (AppImage mount, disk image, translocated app); registrations naming another copy are pointed at this one at start-up | ✅ |
+| SEC-08: page reports limited per tab (burst, then a rate) | ✅ The app can't limit the size of one message Tauri reads before the app sees it: that needs Tauri |
+| SEC-10: the second engine's DRM pre-check matches prefixed DASH markers, checks all variant playlists (up to 32, fails closed), and an encrypted result is detected from the MP4 structure and removed | ✅ |
+| SEC-13: only the app's own warning page keeps the blocked address shown; every Windows device name is refused as a folder name | ✅ |
+| SEC-15: thumbnails are fetched by Rust through the app's proxy and shown as `data:`; the window's policy no longer allows images from the internet | ✅ |
+| SEC-17: the opener plugin's link script no longer runs in web tabs | ✅ |
+| Element-hiding rules in embedded frames (through the top frame) | ✅ |
+| Pop-ups allowed per site (Settings → Protection → "Allow pop-ups on") | ✅ |
+| Full-address blocking and scriptlets on Windows and Linux | ⏳ Next, needs those systems to check |
 
 ## Risks
 

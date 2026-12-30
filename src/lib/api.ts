@@ -18,6 +18,8 @@ export interface Settings {
   blockMalware: boolean;
   blockPopups: boolean;
   adAllowlist: string[];
+  /** Sites whose pages may open pop-ups while pop-ups are blocked. */
+  popupAllowlist: string[];
   maxConcurrent: number;
   homePage: string;
   showOverlay: boolean;
@@ -367,6 +369,7 @@ export const api = {
   removeTool: (name: ToolName) => invoke<void>("remove_tool", { name }),
   diagnostics: () => invoke<{ text: string }>("diagnostics"),
   openLogs: () => invoke<void>("open_logs"),
+  thumbnail: (url: string) => invoke<string>("thumbnail", { url }),
   setUiLanguage: (language: "en" | "ja") => invoke<void>("set_ui_language", { language }),
   crashReports: () => invoke<{ count: number; latest: number | null }>("crash_reports"),
   reportUiCrash: (message: string, stack: string) => invoke<void>("report_ui_crash", { message, stack }),

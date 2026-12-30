@@ -75,6 +75,20 @@ describe("status lines", () => {
   });
 });
 
+describe("scheduled downloads", () => {
+  it("count down to their start", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      show(job({ id: "s", title: "Later", status: "queued", startAt: Date.now() + 15 * 60_000 + 5_000 }));
+      expect(row("Later").textContent).toContain("(in 15 min)");
+      act(() => vi.advanceTimersByTime(5 * 60_000));
+      expect(row("Later").textContent).toContain("(in 10 min)");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("buttons", () => {
   it("fit each job", () => {
     show(
