@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Cross-platform desktop app that finds and downloads web videos, including blob/MSE streams"
 edition = "2021"
 rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/the-coder-james/the-downloader"
 
 [lib]
 name = "the_downloader_lib"

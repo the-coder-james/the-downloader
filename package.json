@@ -1,6 +1,7 @@
 {
   "name": "the-downloader",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "description": "Cross-platform desktop app that finds and downloads web videos, including blob/MSE streams",

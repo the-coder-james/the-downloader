@@ -185,5 +185,5 @@ A security audit and a QA review, with reports in `docs/reports-audits/` (not in
 
 1. **Name**: the brief says "the-downloadeder"; the folder and prototype use "The Downloader" (`dev.thedownloader.desktop`). Pick one before signing certificates are requested, because the bundle id is hard to change later.
 2. **Distribution**: direct download only, or also stores (Mac App Store, Microsoft Store)? Stores restrict downloader apps and the bundled tools.
-3. **Licence** for the app's own code (MIT, GPL…)? This affects which ffmpeg build and filter lists can be bundled.
+3. ✅ **Licence: MIT** (decided 2026-12-30). Was: licence for the app's own code (MIT, GPL…)? This affects which ffmpeg build and filter lists can be bundled.
 4. **Bundling**: ship yt-dlp/ffmpeg/deno inside the installer (larger, works offline) or fetch them on first run (smaller, always current)? Phase 1 implements first-run fetch (ADR-0007); bundling could be added for an "offline installer".

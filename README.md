@@ -30,8 +30,22 @@ Start with [docs/README.md](docs/README.md): research, architecture, tools, road
 
 ## Status
 
-Phase 1 (ship-ready MVP) is in progress: managed tools, saved history, friendlier errors, logs and diagnostics, live concurrency changes and CI workflows are built. It builds and starts on macOS, and its parts are tested: 31 automated tests, plus a network test that downloads, verifies and runs the real tools. Still to do in phase 1: a manual click-through on macOS, Windows and Linux, and code signing. Phase 2 (browser experience) is nearly done: tabs inside the main window, bookmarks and history, and the clipboard watcher are built; checks on Windows and Linux remain. Phase 3 (deeper detection) is built: subtitles and audio languages, playlists, live recording, saving whole-file blobs from the page, recording from the player for streams with no address (never for DRM), and the optional second engine. See the [roadmap](docs/04-roadmap.md).
+A prototype, not released yet. Phases 1–6 of the [roadmap](docs/04-roadmap.md) are built and checked on macOS:
+
+- the built-in browser with tabs, bookmarks and history; finding the video behind a page, including `blob:` players;
+- subtitles, playlists, live recording, saving whole-file blobs and recording from the player (never for DRM), and an optional second engine;
+- ad, tracker, malware and pop-up blocking, private DNS, optional Google Safe Browsing, local-network protection;
+- a browser extension for Chrome, Edge, Brave and Firefox;
+- download options, scheduled downloads, local crash reports, and English and Japanese.
+
+A security audit and a QA review were done before release, and their findings fixed. There are about 130 Rust tests, 44 UI tests, and tests of the page script, the extension, translations and accessibility.
+
+Still to do: checks by hand on Windows and Linux, code signing, store listings for the extension, a native speaker's review of the Japanese, and signed auto-update.
 
 ## Responsible use
 
 Download only videos you have the right to save. The app does not remove DRM or other copy protection.
+
+## Licence
+
+[MIT](LICENSE). The tools the app downloads when you ask (yt-dlp, ffmpeg, Deno, N_m3u8DL-RE), the filter lists and the uBlock Origin scriptlets are not part of this repository and keep their own licences.
