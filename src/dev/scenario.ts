@@ -507,3 +507,25 @@ export async function runThumbScenario(pageUrl: string) {
     step("done");
   }
 }
+
+/**
+ * TDL_DEV_SCENARIO=download TDL_DEV_DIR=<folder>: one plain download of
+ * TDL_DEV_OPEN with yt-dlp, to the end. Puts the download folder back.
+ */
+export async function runDownloadScenario(fileUrl: string, dir: string) {
+  const step = (s: string) => debugLog(`download: ${s}`);
+  const before = useApp.getState().settings ?? (await api.getSettings());
+  try {
+    await api.saveSettings({ ...before, downloadDir: dir });
+    const job = await api.startDownload({ url: fileUrl, title: "Plain download", quality: "best" });
+    useApp.getState().upsertJob(job);
+    for (let t = 0; t < 240 && !["done", "error"].includes(useApp.getState().jobs[job.id]?.status ?? ""); t++) await wait(500);
+    const j = useApp.getState().jobs[job.id];
+    step(`status=${j?.status} file=${j?.filePath ?? ""} bytes=${j?.downloadedBytes ?? ""} error=${j?.error ?? ""}`);
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await api.saveSettings(before);
+    step("done");
+  }
+}

@@ -567,7 +567,8 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
         (id, b.bounds)
     };
     let url_string = url.to_string();
-    let builder = webview_builder(app, &id, url)?;
+    let first = first_address(app, &url);
+    let builder = webview_builder(app, &id, first.clone())?;
     let window = app.get_window("main").ok_or("The main window is missing")?;
     let r = bounds.unwrap_or(Bounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
     // add_child waits for the main thread: keep it off the async workers.
@@ -598,9 +599,31 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
     }
     crate::cblock::apply(app, &id, &url_string);
     crate::pagescript::apply(app, &id, &url_string);
+    continue_to(app, &id, &first, url);
     arrange(app);
     changed(app);
     Ok(id)
+}
+
+/// The address a new page view starts at. On Windows and Linux, scripts can
+/// only be added to a view that exists, so a first page with scriptlets is
+/// opened after a blank start (macOS puts them in at creation instead).
+fn first_address(app: &AppHandle, url: &Url) -> Url {
+    let needs_scripts = !cfg!(target_os = "macos") && !app.state::<AppState>().blocker.scriptlet_js(url.as_str()).is_empty();
+    if needs_scripts {
+        Url::parse("about:blank").expect("a valid URL")
+    } else {
+        url.clone()
+    }
+}
+
+/// After `first_address` started a view blank: its scripts are in, go on.
+fn continue_to(app: &AppHandle, label: &str, first: &Url, url: Url) {
+    if first != &url {
+        if let Some(w) = app.get_webview(label) {
+            let _ = w.navigate(url);
+        }
+    }
 }
 
 /// Window mode: the single browser window, created or reused.
@@ -633,11 +656,13 @@ fn open_window(app: &AppHandle, url: Url) -> Result<(), String> {
         .map(|(s, f)| s.to_logical::<f64>(f))
         .unwrap_or(LogicalSize::new(1280.0, 840.0));
     let url_string = url.to_string();
+    let first = first_address(app, &url);
     window
-        .add_child(webview_builder(app, WINDOW_TAB, url)?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
+        .add_child(webview_builder(app, WINDOW_TAB, first.clone())?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
         .map_err(|e| e.to_string())?;
     crate::cblock::apply(app, WINDOW_TAB, &url_string);
     crate::pagescript::apply(app, WINDOW_TAB, &url_string);
+    continue_to(app, WINDOW_TAB, &first, url);
     let closed_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {

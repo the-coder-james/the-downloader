@@ -74,7 +74,7 @@ export const settings = {
   "Pop-ups": "ポップアップ",
   "Block pop-up windows (you can still open one from the notice)": "ポップアップウィンドウをブロックする（通知から開くこともできます）",
   "Anti-adblock fixes": "広告ブロック対策への対処",
-  "Run uBlock-style scriptlets from the lists (macOS)": "リストにある uBlock 形式のスクリプトレットを実行する（macOS）",
+  "Run uBlock-style scriptlets from the lists": "リストにある uBlock 形式のスクリプトレットを実行する",
   "Status: {status}": "状態: {status}",
   'Small scripts that defuse "please disable your ad blocker" walls, from rules in the lists (mostly "uBlock filters" under More lists). They come from uBlock Origin {version}: downloaded once, each file checked against a checksum built into the app, and converted with Deno (Settings → Tools). Off where ads are allowed.':
     "「広告ブロッカーを無効にしてください」という表示を解除する小さなスクリプトで、リストのルール（主に「その他のリスト」の「uBlock filters」）に基づきます。uBlock Origin {version} のものを一度だけダウンロードし、アプリに組み込まれたチェックサムでファイルごとに確認してから、Deno で変換します（設定 → ツール）。広告を許可したサイトではオフになります。",

@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::state::{now_ms, AppState, Job, Stop};
 use crate::{cookies, detect, errors, history, tools, ytdlp};
+use crate::settings::Settings;
 use crate::state::Recover;
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -935,7 +936,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
-    let mut child = match child {
+    let child = match child {
         Ok(c) => c,
         Err(e) => {
             let msg = format!("Could not start yt-dlp: {e}");
@@ -943,10 +944,61 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             return;
         }
     };
-    if let Some(job) = state.jobs.locked().get_mut(&id) {
-        job.pid = child.id();
+    drive(&AppJob { app: &app, id: &id }, child, &marker, &out_dir, &settings, &mut cancel).await;
+    drop(slot);
+}
+
+/// Where a running download reports to: the app (its job list and the UI),
+/// or a test.
+trait JobHost {
+    fn id(&self) -> &str;
+    /// The job as it is now.
+    fn info(&self) -> Option<JobInfo>;
+    /// Changes the job, without telling the UI; returns it as it is now.
+    fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo>;
+    /// Sends the job to the UI.
+    fn emit(&self, info: &JobInfo);
+    /// Changes the job and tells the UI (and, in the app, saves a finished one).
+    fn set(&self, f: &mut dyn FnMut(&mut JobInfo));
+    /// The running process (to stop it when the app quits), or None.
+    fn set_pid(&self, pid: Option<u32>);
+}
+
+struct AppJob<'a> {
+    app: &'a AppHandle,
+    id: &'a str,
+}
+
+impl JobHost for AppJob<'_> {
+    fn id(&self) -> &str {
+        self.id
     }
-    set(&app, &id, |j| {
+    fn info(&self) -> Option<JobInfo> {
+        self.app.state::<AppState>().jobs.locked().get(self.id).map(|j| j.info.clone())
+    }
+    fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo> {
+        update(self.app, self.id, f)
+    }
+    fn emit(&self, info: &JobInfo) {
+        emit(self.app, info);
+    }
+    fn set(&self, f: &mut dyn FnMut(&mut JobInfo)) {
+        set(self.app, self.id, f);
+    }
+    fn set_pid(&self, pid: Option<u32>) {
+        if let Some(job) = self.app.state::<AppState>().jobs.locked().get_mut(self.id) {
+            job.pid = pid;
+        }
+    }
+}
+
+/// Runs a started yt-dlp to its end: reads its output into the job, stops
+/// its process tree on Cancel (or keeps a live recording on "Stop and
+/// save"), and sets the final status from its exit code.
+async fn drive(host: &impl JobHost, mut child: tokio::process::Child, marker: &str, out_dir: &Path, settings: &Settings, cancel: &mut oneshot::Receiver<Stop>) {
+    let id = host.id().to_string();
+    host.set_pid(child.id());
+    host.set(&mut |j| {
         j.status = JobStatus::Downloading;
         j.part = 1;
     });
@@ -955,7 +1007,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     let (tx, mut rx) = mpsc::channel::<(bool, String)>(512);
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 if tx.send((false, l)).await.is_err() {
@@ -966,7 +1018,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
     if let Some(err) = child.stderr.take() {
         let tx = tx.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let mut lines = BufReader::new(err).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 if tx.send((true, l)).await.is_err() {
@@ -984,58 +1036,58 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         tokio::select! {
             line = rx.recv() => {
                 let Some((is_err, line)) = line else { break };
-                let line = ours(line.trim_start_matches('\r'), &marker);
+                let line = ours(line.trim_start_matches('\r'), marker);
                 let mut seen = Seen::Nothing;
-                let info = update(&app, &id, |j| seen = read_line(&mut lines, j, &line, is_err, &out_dir, now_ms()));
+                let info = host.update(&mut |j| seen = read_line(&mut lines, j, &line, is_err, out_dir, now_ms()));
                 match (seen, info) {
                     (Seen::Progress { now }, Some(info)) => {
                         if now || last_emit.elapsed() > Duration::from_millis(200) {
-                            emit(&app, &info);
+                            host.emit(&info);
                             last_emit = Instant::now();
                         }
                     }
-                    (Seen::Changed, Some(info)) => emit(&app, &info),
+                    (Seen::Changed, Some(info)) => host.emit(&info),
                     (Seen::Refused, _) => log::warn!("job {id}: ignored a saved-file path outside the download folder"),
                     _ => {}
                 }
             }
             // Live recordings report no progress: show the size recorded so far.
             _ = size_tick.tick(), if lines.dest.is_some() => {
-                let live = state.jobs.locked().get(&id).is_some_and(|j| j.info.live);
+                let live = host.info().is_some_and(|j| j.live);
                 if let (true, Some(d)) = (live, &lines.dest) {
                     if let Ok(meta) = std::fs::metadata(part_path(d)) {
-                        set(&app, &id, |j| j.downloaded_bytes = Some(meta.len()));
+                        host.set(&mut |j| j.downloaded_bytes = Some(meta.len()));
                     }
                 }
             }
-            stop = &mut cancel => {
+            stop = &mut *cancel => {
                 // A dropped sender (the job was removed) also cancels.
                 let stop = stop.unwrap_or(Stop::Cancel);
                 tools::stop_tree(&mut child).await;
-                clear_pid(&app, &id);
+                host.set_pid(None);
                 if stop == Stop::Keep {
-                    set(&app, &id, |j| {
+                    host.set(&mut |j| {
                         j.status = JobStatus::Processing;
                         j.stage = Some("Saving the recording".into());
                     });
-                    let saved = save_recording(&settings, lines.dest.as_deref()).await;
-                    set(&app, &id, |j| {
+                    let saved = save_recording(settings, lines.dest.as_deref()).await;
+                    host.set(&mut |j| {
                         j.speed = None;
                         j.eta = None;
                         j.stage = None;
-                        match saved {
+                        match &saved {
                             Ok(path) => {
                                 j.status = JobStatus::Done;
                                 j.progress = 100.0;
                                 j.file_path = Some(path.to_string_lossy().into_owned());
                                 j.finished_at = Some(now_ms());
                             }
-                            Err(e) => j.fail(&e),
+                            Err(e) => j.fail(e),
                         }
                     });
                     return;
                 }
-                set(&app, &id, |j| {
+                host.set(&mut |j| {
                     j.status = JobStatus::Cancelled;
                     j.speed = None;
                     j.eta = None;
@@ -1047,7 +1099,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
 
     let status = child.wait().await;
-    clear_pid(&app, &id);
+    host.set_pid(None);
     let ok = status.map(|s| s.success()).unwrap_or(false);
     let dir = PathBuf::from(&settings.download_dir);
     let raw_error = if !dir.is_dir() {
@@ -1056,7 +1108,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     } else {
         lines.last_error.clone().or_else(|| lines.tail.last().cloned()).unwrap_or_else(|| "yt-dlp stopped with an error".into())
     };
-    set(&app, &id, |j| {
+    host.set(&mut |j| {
         j.speed = None;
         j.eta = None;
         j.stage = None;
@@ -1070,12 +1122,148 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             j.fail(&raw_error);
         }
     });
-    drop(slot);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stands in for the app while `drive` runs: keeps the job and what was
+    /// sent to the UI.
+    #[cfg(unix)]
+    struct TestHost {
+        job: std::sync::Mutex<JobInfo>,
+        sent: std::sync::Mutex<Vec<JobInfo>>,
+        pid: std::sync::Mutex<Option<u32>>,
+    }
+
+    #[cfg(unix)]
+    impl TestHost {
+        fn new() -> Self {
+            let req: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v" })).unwrap();
+            Self { job: std::sync::Mutex::new(JobInfo::new("t", &req, "best")), sent: Default::default(), pid: Default::default() }
+        }
+        fn job(&self) -> JobInfo {
+            self.job.lock().unwrap().clone()
+        }
+    }
+
+    #[cfg(unix)]
+    impl JobHost for TestHost {
+        fn id(&self) -> &str {
+            "t"
+        }
+        fn info(&self) -> Option<JobInfo> {
+            Some(self.job())
+        }
+        fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo> {
+            let mut j = self.job.lock().unwrap();
+            f(&mut j);
+            Some(j.clone())
+        }
+        fn emit(&self, info: &JobInfo) {
+            self.sent.lock().unwrap().push(info.clone());
+        }
+        fn set(&self, f: &mut dyn FnMut(&mut JobInfo)) {
+            if let Some(info) = self.update(f) {
+                self.emit(&info);
+            }
+        }
+        fn set_pid(&self, pid: Option<u32>) {
+            *self.pid.lock().unwrap() = pid;
+        }
+    }
+
+    /// A fake yt-dlp: a shell script in a fresh folder, started like the real one.
+    #[cfg(unix)]
+    fn fake_ytdlp(dir: &Path, script: &str) -> tokio::process::Child {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("yt-dlp");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        tools::command(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn settings_for(dir: &Path) -> Settings {
+        Settings { download_dir: dir.to_string_lossy().into_owned(), ..Settings::default() }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_whole_download_with_a_fake_ytdlp() {
+        let d = temp_dir();
+        let m = "TDLnonce1";
+        let file = d.join("Clip [x].mp4");
+        std::fs::write(&file, vec![0u8; 10_000]).unwrap();
+        let child = fake_ytdlp(&d, &format!(
+            "echo '{m}TITLE:\"Clip\"'\necho '{m}P|downloading|500|1000|NA|100|5|NA|NA|137|mp4'\necho '{m}P|finished|1000|1000|NA|NA|NA|NA|NA|137|mp4'\n\
+             echo '{m}PP|started|Merger'\necho '{m}FILE:\"{}\"'\n\
+             echo 'TDLFILE:\"/etc/hosts\"'\nexit 0",
+            file.display()
+        ));
+        let host = TestHost::new();
+        let (_keep_open, mut cancel) = oneshot::channel();
+        drive(&host, child, m, &d, &settings_for(&d), &mut cancel).await;
+        let j = host.job();
+        assert_eq!(j.status, JobStatus::Done);
+        assert_eq!((j.progress, j.part), (100.0, 1));
+        assert_eq!(j.file_path.as_deref(), Some(file.to_string_lossy().as_ref()), "its own line, not the made-up one");
+        let sent = host.sent.lock().unwrap();
+        assert!(sent.iter().any(|s| s.status == JobStatus::Processing && s.stage.as_deref() == Some("Joining video and audio")));
+        assert_eq!(*host.pid.lock().unwrap(), None, "the process is forgotten when it ends");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_download_gets_advice_and_the_raw_text() {
+        let d = temp_dir();
+        let child = fake_ytdlp(&d, "echo 'ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden' >&2\nexit 1");
+        let host = TestHost::new();
+        let (_keep_open, mut cancel) = oneshot::channel();
+        drive(&host, child, "TDLx", &d, &settings_for(&d), &mut cancel).await;
+        let j = host.job();
+        assert_eq!(j.status, JobStatus::Error);
+        assert!(j.error.as_deref().is_some_and(|e| e.contains("403")), "{:?}", j.error);
+        assert!(j.error_detail.as_deref().is_some_and(|e| e.contains("HTTP Error 403")), "{:?}", j.error_detail);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_stops_the_whole_process_tree() {
+        let d = temp_dir();
+        let pid_file = d.join("child.pid");
+        let child = fake_ytdlp(&d, &format!("echo 'TDLyP|downloading|1|100|NA|NA|NA|NA|NA|137|mp4'\nsleep 30 & echo $! > '{}'\nwait", pid_file.display()));
+        let host = TestHost::new();
+        let (stop, mut cancel) = oneshot::channel();
+        let canceller = async {
+            let mut grandchild = None;
+            for _ in 0..100 {
+                if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<i32>().ok()) {
+                    grandchild = Some(pid);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let _ = stop.send(Stop::Cancel);
+            grandchild.expect("the script started its child")
+        };
+        let settings = settings_for(&d);
+        let ((), grandchild) = tokio::join!(drive(&host, child, "TDLy", &d, &settings, &mut cancel), canceller);
+        assert_eq!(host.job().status, JobStatus::Cancelled);
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = || unsafe { libc::kill(grandchild, 0) } == 0;
+        for _ in 0..40 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "yt-dlp's own children are stopped too");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// A job fed scripted yt-dlp output (as `read_line` sees it), with what
     /// each line asked to send to the UI.

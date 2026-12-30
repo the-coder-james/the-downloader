@@ -57,9 +57,16 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSError", "NSArra
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKUserScript", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
+# Every request a tab makes is checked in full (cblock.rs) and scriptlets are
+# injected (pagescript.rs) through WebView2. Same versions as wry uses.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com"] }
 keyring-core = "1.1"
 windows-native-keyring-store = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# WebKitGTK's content filters and user scripts (cblock.rs, pagescript.rs).
+# Same version and features as wry uses.
+webkit2gtk = { version = "3.1", features = ["v2_38"] }
 keyring-core = "1.1"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }

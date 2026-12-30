@@ -38,7 +38,7 @@ export interface Settings {
   dnsOverHttps: "off" | "cloudflare" | "quad9" | "mullvad";
   /** Check page addresses with Google Safe Browsing (key kept in the system's credential store). */
   safeBrowsing: boolean;
-  /** Run uBlock-style scriptlets from the ad lists (macOS). */
+  /** Run uBlock-style scriptlets from the ad lists. */
   scriptlets: boolean;
   /** yt-dlp --limit-rate ("2M"); empty for none. */
   rateLimit: string;
@@ -331,7 +331,7 @@ export interface BlockerStatus {
   ready: boolean;
   lists: ListInfo[];
   recent: BlockedEntry[];
-  /** Rules the web engine applies to full addresses (macOS); null where only hosts are blocked. */
+  /** Rules the web engine applies to full addresses (macOS, Linux); null on Windows, which checks each request with the ad engine. */
   fullUrlRules: number | null;
   /** "off", "setting up", "ready (N scriptlets)" or "error: ...". */
   scriptlets: string;

@@ -181,7 +181,8 @@ The rest of the review, and small improvements:
 | Cancel during the second engine's DRM check acts at once (CR-28); a tab closed while it opens leaves no stray view (CR-12) | ✅ |
 | yt-dlp's output handling extracted and tested with scripted output (T-10); progress resumes after a step yt-dlp runs before downloading, and more steps have plain names (CR-11) | ✅ |
 | Scheduled downloads count down (CR-23); the UI registers its listeners in one go (CR-25) | ✅ |
-| Tests: history loading (T-05), tabs (T-15), download slots (T-13), a flaky process-tree test fixed | ✅ T-06 (forced save race) and T-11 (fake yt-dlp end to end) not done: the snapshot-under-lock design already rules out T-06's race, and T-11 needs a bigger refactor |
+| Tests: history loading (T-05), tabs (T-15), download slots (T-13), a flaky process-tree test fixed | ✅ T-06 (forced save race) not done: the snapshot-under-lock design already rules out its race |
+| T-11: a whole download with a fake yt-dlp (macOS and Linux): success with its file, a 403 turned into advice with the raw text kept, Cancel stopping the whole process tree | ✅ The process loop now runs behind a small `JobHost` interface (the app, or a test). A real download with the real yt-dlp was checked in the app afterwards |
 | SEC-05: extension registrations never name a temporary place (AppImage mount, disk image, translocated app); registrations naming another copy are pointed at this one at start-up | ✅ |
 | SEC-08: page reports limited per tab (burst, then a rate) | ✅ The app can't limit the size of one message Tauri reads before the app sees it: that needs Tauri |
 | SEC-10: the second engine's DRM pre-check matches prefixed DASH markers, checks all variant playlists (up to 32, fails closed), and an encrypted result is detected from the MP4 structure and removed | ✅ |
@@ -190,7 +191,7 @@ The rest of the review, and small improvements:
 | SEC-17: the opener plugin's link script no longer runs in web tabs | ✅ |
 | Element-hiding rules in embedded frames (through the top frame) | ✅ |
 | Pop-ups allowed per site (Settings → Protection → "Allow pop-ups on") | ✅ |
-| Full-address blocking and scriptlets on Windows and Linux | ⏳ Next, needs those systems to check |
+| Full-address blocking and scriptlets on Windows and Linux | 🚧 Built, compiled and unit-tested in CI; needs a check by hand on those systems. Linux: the same content-blocker JSON as macOS, compiled into WebKitGTK's filter store and added per tab; scriptlets as a user script swapped before each page. Windows: a `WebResourceRequested` hook checks every request (address, page, type) with the ad engine and answers 403, and counts what it blocks; scriptlets added and removed by id (top frame only). On both, a new tab whose first page has scriptlets starts blank, gets them, then loads |
 
 ## Risks
 

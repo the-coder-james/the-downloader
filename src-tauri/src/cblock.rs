@@ -1,6 +1,11 @@
-//! Full-URL ad blocking with the web engine's own content blockers
-//! (phase 4, ADR-0012). Built for macOS (WebKit); Windows and Linux keep
-//! host-level blocking in the proxy for now.
+//! Full-URL ad blocking in the web engine itself (phase 4, ADR-0012).
+//!
+//! * macOS (WebKit) and Linux (WebKitGTK): the lists are converted to
+//!   WebKit's content-blocker JSON, compiled by the engine and added to each
+//!   tab, as described below.
+//! * Windows (WebView2): every request a tab makes goes through a
+//!   `WebResourceRequested` hook, checked in full by the ad engine
+//!   (`Blocker::blocks_request`): address, page and type.
 //!
 //! The proxy only sees host names of HTTPS requests (it never decrypts), so
 //! path rules ("/js/flyad.js", "||site.com/ads/*") can't apply there. WebKit
@@ -38,8 +43,27 @@ static RULES_IN_USE: AtomicUsize = AtomicUsize::new(0);
 /// on every navigation.
 static APPLIED: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 
+/// The ad engine's request type for a WebView2 resource context
+/// (`COREWEBVIEW2_WEB_RESOURCE_CONTEXT`), so rules with `$script`, `$image`…
+/// apply as written.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn adblock_kind(context: i32) -> &'static str {
+    match context {
+        1 => "document",
+        2 => "stylesheet",
+        3 => "image",
+        4 => "media",
+        5 => "font",
+        6 => "script",
+        7 | 8 | 10 => "xmlhttprequest",
+        11 => "websocket",
+        14 => "ping",
+        _ => "other",
+    }
+}
+
 pub fn rules_in_use() -> Option<u64> {
-    cfg!(target_os = "macos").then(|| RULES_IN_USE.load(Ordering::Relaxed) as u64)
+    cfg!(any(target_os = "macos", target_os = "linux")).then(|| RULES_IN_USE.load(Ordering::Relaxed) as u64)
 }
 
 /// Converts one filter list to WebKit content-blocker JSON with its network
@@ -97,7 +121,9 @@ fn wanted(app: &AppHandle, url: &str) -> bool {
 /// Converts the ad lists and hands them to the web engine, then applies them
 /// to every open tab. Slow (seconds): runs off the main thread.
 pub fn rebuild(app: &AppHandle) {
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        // Windows checks each request with the engine itself: nothing to build.
+        apply_all(app);
         return;
     }
     let app = app.clone();
@@ -121,13 +147,22 @@ pub fn rebuild(app: &AppHandle) {
         .unwrap_or_default();
         #[cfg(target_os = "macos")]
         mac::install(&app, converted);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        gtk::install(&app, converted);
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         drop(converted);
     });
 }
 
 /// Gives a tab the lists or takes them away, for the page it is going to.
 pub fn apply(app: &AppHandle, label: &str, url: &str) {
+    // Not before its view exists: the record below would skip it later.
+    if app.get_webview(label).is_none() {
+        return;
+    }
+    // Windows: one hook per tab decides per request (and per page).
+    #[cfg(windows)]
+    win::hook(app, label);
     let want = wanted(app, url);
     {
         let mut applied = APPLIED.locked();
@@ -139,6 +174,8 @@ pub fn apply(app: &AppHandle, label: &str, url: &str) {
     }
     #[cfg(target_os = "macos")]
     mac::set(app, label, want);
+    #[cfg(target_os = "linux")]
+    gtk::set(app, label, want);
 }
 
 /// Re-applies to every open tab (after a rebuild or a settings change).
@@ -154,6 +191,221 @@ pub fn apply_all(app: &AppHandle) {
 pub fn forget(label: &str) {
     if let Some(map) = APPLIED.locked().as_mut() {
         map.remove(label);
+    }
+    #[cfg(windows)]
+    win::forget(label);
+}
+
+#[cfg(windows)]
+mod win {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    use tauri::{AppHandle, Manager};
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
+    use windows::core::{Interface, HSTRING, PWSTR};
+    use windows::Win32::System::Com::IStream;
+
+    use crate::state::{AppState, Recover};
+
+    /// Tabs whose webview already has the hook.
+    static HOOKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    pub fn forget(label: &str) {
+        if let Some(set) = HOOKED.locked().as_mut() {
+            set.remove(label);
+        }
+    }
+
+    /// Adds the request hook to a tab's webview, once.
+    pub fn hook(app: &AppHandle, label: &str) {
+        let Some(webview) = app.get_webview(label) else { return };
+        if !HOOKED.locked().get_or_insert_with(HashSet::new).insert(label.to_string()) {
+            return;
+        }
+        let (app, label) = (app.clone(), label.to_string());
+        let _ = webview.with_webview(move |pw| unsafe {
+            let env = pw.environment();
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            let all = HSTRING::from("*");
+            // Frames and workers too, where the runtime supports it.
+            let filtered = match core.cast::<ICoreWebView2_22>() {
+                Ok(core22) => core22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                    &all,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                ),
+                Err(_) => core.AddWebResourceRequestedFilter(&all, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+            };
+            if let Err(e) = filtered {
+                log::warn!("content blocker: no request filter for {label}: {e}");
+                return;
+            }
+            let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let uri = {
+                    let mut uri = PWSTR::null();
+                    args.Request()?.Uri(&mut uri)?;
+                    take_pwstr(uri)
+                };
+                // Only web requests; the app's own protocols are left alone.
+                if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                    return Ok(());
+                }
+                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                args.ResourceContext(&mut context)?;
+                let page = crate::browser::page_of(&app, &label).0;
+                let kind = super::adblock_kind(context.0);
+                if app.state::<AppState>().blocker.blocks_request(&uri, &page, kind) {
+                    let response = env.CreateWebResourceResponse(None::<&IStream>, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
+                    args.SetResponse(&response)?;
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            if let Err(e) = core.add_WebResourceRequested(&handler, &mut token) {
+                log::warn!("content blocker: no request hook for {label}: {e}");
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod gtk {
+    //! WebKitGTK's content filters: the same JSON as WebKit on macOS,
+    //! compiled into a store on disk and added to each tab. Through the C API:
+    //! the Rust bindings leave these functions out.
+
+    use std::cell::{Cell, RefCell};
+    use std::ffi::CString;
+    use std::rc::Rc;
+
+    use tauri::{AppHandle, Manager};
+    use webkit2gtk::glib::translate::ToGlibPtr;
+    use webkit2gtk::{ffi as wk, gio, glib, WebViewExt};
+
+    use super::RULES_IN_USE;
+
+    /// A compiled filter (one reference to it).
+    struct Filter(*mut wk::WebKitUserContentFilter);
+
+    impl Drop for Filter {
+        fn drop(&mut self) {
+            unsafe { wk::webkit_user_content_filter_unref(self.0) }
+        }
+    }
+
+    thread_local! {
+        /// The store and the filters live on the main thread, like GTK.
+        static STORE: Cell<*mut wk::WebKitUserContentFilterStore> = const { Cell::new(std::ptr::null_mut()) };
+        static FILTERS: RefCell<Vec<Filter>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// One list on its way: looked up, or compiled when not stored yet.
+    struct Step {
+        identifier: CString,
+        json: String,
+        done: Box<dyn FnOnce(Option<Filter>)>,
+    }
+
+    unsafe extern "C" fn on_loaded(_: *mut glib::gobject_ffi::GObject, result: *mut gio::ffi::GAsyncResult, data: glib::ffi::gpointer) {
+        let step = unsafe { Box::from_raw(data as *mut Step) };
+        let store = STORE.get();
+        let mut error = std::ptr::null_mut();
+        let filter = unsafe { wk::webkit_user_content_filter_store_load_finish(store, result, &mut error) };
+        if !error.is_null() {
+            unsafe { glib::ffi::g_error_free(error) };
+        }
+        if !filter.is_null() {
+            log::info!("content blocker: reusing {}", step.identifier.to_string_lossy());
+            (step.done)(Some(Filter(filter)));
+            return;
+        }
+        // Not stored yet (first run, or the list changed): compile it.
+        log::info!("content blocker: compiling {}", step.identifier.to_string_lossy());
+        unsafe {
+            let bytes = glib::ffi::g_bytes_new(step.json.as_ptr() as glib::ffi::gconstpointer, step.json.len());
+            let id = step.identifier.as_ptr();
+            let raw = Box::into_raw(step);
+            wk::webkit_user_content_filter_store_save(store, id, bytes, std::ptr::null_mut(), Some(on_saved), raw as glib::ffi::gpointer);
+            glib::ffi::g_bytes_unref(bytes);
+        }
+    }
+
+    unsafe extern "C" fn on_saved(_: *mut glib::gobject_ffi::GObject, result: *mut gio::ffi::GAsyncResult, data: glib::ffi::gpointer) {
+        let step = unsafe { Box::from_raw(data as *mut Step) };
+        let mut error = std::ptr::null_mut();
+        let filter = unsafe { wk::webkit_user_content_filter_store_save_finish(STORE.get(), result, &mut error) };
+        if !error.is_null() {
+            let message = unsafe { std::ffi::CStr::from_ptr((*error).message) }.to_string_lossy().into_owned();
+            log::warn!("content blocker: compiling {} failed: {message}", step.identifier.to_string_lossy());
+            unsafe { glib::ffi::g_error_free(error) };
+        }
+        (step.done)((!filter.is_null()).then(|| Filter(filter)));
+    }
+
+    /// Looks up or compiles each list, keeps them, then applies to every tab.
+    pub fn install(app: &AppHandle, converted: Vec<(String, String, usize)>) {
+        let Some(dir) = app.path().app_cache_dir().ok().map(|d| d.join("content-filters")) else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if STORE.get().is_null() {
+                let Ok(path) = CString::new(dir.to_string_lossy().as_bytes()) else { return };
+                STORE.set(unsafe { wk::webkit_user_content_filter_store_new(path.as_ptr()) });
+            }
+            let total: usize = converted.iter().map(|x| x.2).sum();
+            let pending = Rc::new(Cell::new(converted.len()));
+            let found: Rc<RefCell<Vec<Filter>>> = Rc::new(RefCell::new(Vec::new()));
+            let finish = {
+                let (found, handle) = (found.clone(), handle.clone());
+                Rc::new(move || {
+                    let filters = std::mem::take(&mut *found.borrow_mut());
+                    log::info!("content blocker: {} lists ready", filters.len());
+                    FILTERS.with(|f| *f.borrow_mut() = filters);
+                    RULES_IN_USE.store(total, std::sync::atomic::Ordering::Relaxed);
+                    super::apply_all(&handle);
+                })
+            };
+            if converted.is_empty() {
+                finish();
+                return;
+            }
+            for (identifier, json, _) in converted {
+                let Ok(identifier) = CString::new(identifier) else { continue };
+                let (found, pending, finish) = (found.clone(), pending.clone(), finish.clone());
+                let done = Box::new(move |filter: Option<Filter>| {
+                    if let Some(f) = filter {
+                        found.borrow_mut().push(f);
+                    }
+                    pending.set(pending.get() - 1);
+                    if pending.get() == 0 {
+                        finish();
+                    }
+                });
+                let id = identifier.as_ptr();
+                let step = Box::into_raw(Box::new(Step { identifier, json, done }));
+                unsafe { wk::webkit_user_content_filter_store_load(STORE.get(), id, std::ptr::null_mut(), Some(on_loaded), step as glib::ffi::gpointer) };
+            }
+        });
+    }
+
+    /// Adds or removes the filters on one webview.
+    pub fn set(app: &AppHandle, label: &str, on: bool) {
+        let Some(webview) = app.get_webview(label) else { return };
+        let _ = webview.with_webview(move |pw| {
+            let Some(manager) = pw.inner().user_content_manager() else { return };
+            let manager: *mut wk::WebKitUserContentManager = manager.to_glib_none().0;
+            unsafe { wk::webkit_user_content_manager_remove_all_filters(manager) };
+            if on {
+                FILTERS.with(|filters| {
+                    for f in filters.borrow().iter() {
+                        unsafe { wk::webkit_user_content_manager_add_filter(manager, f.0) };
+                    }
+                });
+            }
+        });
     }
 }
 
@@ -302,6 +554,16 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_webview2_request_types() {
+        assert_eq!(adblock_kind(1), "document");
+        assert_eq!(adblock_kind(6), "script");
+        assert_eq!(adblock_kind(3), "image");
+        assert_eq!(adblock_kind(8), "xmlhttprequest", "fetch");
+        assert_eq!(adblock_kind(16), "other");
+        assert_eq!(adblock_kind(99), "other");
+    }
 
     #[test]
     fn converts_network_rules_only() {

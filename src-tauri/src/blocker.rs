@@ -448,6 +448,23 @@ impl Blocker {
         None
     }
 
+    /// A request a page makes, checked in full: address, page and type. For
+    /// web engines that show the app every request (WebView2 on Windows),
+    /// where the proxy only sees host names of HTTPS requests. Ad and tracker
+    /// rules only; the page itself (a navigation) is never blocked here.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn blocks_request(&self, url: &str, page: &str, kind: &str) -> bool {
+        let host = host_of(url);
+        if host.is_empty() || kind == "document" || !self.ads_wanted_on(page) {
+            return false;
+        }
+        if Self::engine_blocks(&self.ads, url, page, kind) {
+            self.note(&host, Category::Ads);
+            return true;
+        }
+        false
+    }
+
     /// Whether ad blocking applies on a page: ads on, and the site not on
     /// "Allow ads on".
     pub fn ads_wanted_on(&self, url: &str) -> bool {
@@ -685,6 +702,21 @@ pub fn blocker_with(ads: &str, malware: &str) -> Blocker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_whole_requests() {
+        let b = blocker_with("/ads/*.js\n||tracker.test^$third-party", "");
+        // A first-party ad path: what the proxy can't see over HTTPS.
+        assert!(b.blocks_request("https://news.test/ads/banner.js", "https://news.test/story", "script"));
+        assert!(!b.blocks_request("https://news.test/app.js", "https://news.test/story", "script"));
+        assert!(b.blocks_request("https://tracker.test/p.gif", "https://news.test/story", "image"));
+        assert!(!b.blocks_request("https://news.test/ads/banner.js", "https://news.test/", "document"), "never the page itself");
+        assert_eq!(b.status().blocked_ads, 2, "counted");
+        b.configure(true, true, vec!["news.test".into()]);
+        assert!(!b.blocks_request("https://news.test/ads/banner.js", "https://news.test/story", "script"), "Allow ads on");
+        b.configure(false, true, vec![]);
+        assert!(!b.blocks_request("https://tracker.test/p.gif", "https://news.test/story", "image"), "ads off");
+    }
 
     #[test]
     fn blocks_ad_hosts_but_not_the_page_itself() {

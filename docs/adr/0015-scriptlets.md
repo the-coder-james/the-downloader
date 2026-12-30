@@ -33,3 +33,12 @@ Anti-adblock walls ("please disable your ad blocker") and some annoyances can't 
 - ➖ Needs Deno once (Settings → Tools).
 - ➖ The pinned uBlock Origin version ages until an app update moves the pins, so new scriptlets added upstream aren't available until then.
 - ➖ macOS only. Windows (WebView2 `AddScriptToExecuteOnDocumentCreatedAsync`) and Linux (WebKitGTK user scripts) need the same swap and can't be built here.
+
+## Update (2026-12-30): Windows and Linux
+
+Built on both, compiled and unit-tested in CI, not yet checked by hand:
+
+- **Linux (WebKitGTK):** WebKitGTK accepts the same content-blocker JSON as WebKit on macOS. The lists are compiled into its `WebKitUserContentFilterStore` (stored on disk, looked up on later starts) and added to each tab's user content manager, through the C API because the Rust bindings leave these functions out. Scriptlets are a user script (top frame, document start), removed and added before each page.
+- **Windows (WebView2):** there are no content blockers, but every request can be seen: a `WebResourceRequested` hook (frames and workers too, where the runtime supports it) checks the full address, the tab's page and the request type with the ad engine and answers 403. Unlike WebKit, these blocks are counted. Scriptlets are added with `AddScriptToExecuteOnDocumentCreated` and removed by id; WebView2 runs them in every frame, so they check for the top frame.
+- On both, scripts can only be added to a view that exists, so a new tab whose first page has scriptlets starts blank, gets them, then loads the page.
+

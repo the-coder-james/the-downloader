@@ -293,7 +293,7 @@ export function SettingsView() {
           <div>
             <label className="switch">
               <input id="scr" type="checkbox" checked={draft.scriptlets} onChange={(e) => set("scriptlets", e.target.checked)} />
-              {t("Run uBlock-style scriptlets from the lists (macOS)")}
+              {t("Run uBlock-style scriptlets from the lists")}
             </label>
             {blocker && draft.scriptlets && blocker.scriptlets !== "off" && (
               <p className={`small ${blocker.scriptlets.startsWith("error") ? "bad" : "muted"}`}>{t("Status: {status}", { status: tr(blocker.scriptlets) })}</p>
