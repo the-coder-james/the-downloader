@@ -245,7 +245,9 @@ mod tests {
     #[test]
     fn sees_every_change_in_one_save() {
         let old = Settings::default();
-        let new = Settings { browser_mode: "window".into(), scriptlets: !old.scriptlets, watch_clipboard: true, ..Settings::default() };
+        // The other browser mode (the default differs by OS: "window" on Linux).
+        let other_mode = if old.browser_mode == "window" { "embedded" } else { "window" };
+        let new = Settings { browser_mode: other_mode.into(), scriptlets: !old.scriptlets, watch_clipboard: true, ..Settings::default() };
         assert_eq!(Changes::between(&old, &new), Changes { browser_mode: true, clipboard_on: true, scriptlets: true });
         assert_eq!(Changes::between(&new, &new), Changes::default());
         let off = Settings { watch_clipboard: false, ..new.clone() };
