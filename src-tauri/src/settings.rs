@@ -29,6 +29,8 @@ pub struct Settings {
     pub block_popups: bool,
     /// Sites (hostnames) where ad blocking is switched off. Malware blocking still applies.
     pub ad_allowlist: Vec<String>,
+    /// Sites whose pages may open pop-ups (as new tabs) while pop-ups are blocked.
+    pub popup_allowlist: Vec<String>,
     pub max_concurrent: u32,
     pub home_page: String,
     pub show_overlay: bool,
@@ -62,6 +64,32 @@ pub struct Settings {
 }
 
 pub const LANGUAGES: &[&str] = &["system", "en", "ja"];
+
+/// Site names as typed ("www.Example.com ", "https://news.test/x") → "example.com", "news.test"; sorted, once each.
+fn clean_hosts(list: &[String]) -> Vec<String> {
+    let mut hosts: Vec<String> = list
+        .iter()
+        .map(|h| {
+            let h = h.trim();
+            let h = url::Url::parse(h).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| h.to_string());
+            h.trim_start_matches("www.").to_ascii_lowercase()
+        })
+        .filter(|h| !h.is_empty() && !h.contains(char::is_whitespace))
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Whether a page at `opener` may open a pop-up: pop-ups are allowed, or its
+/// site is on the pop-up allow-list (that site and its subdomains).
+pub fn popup_allowed(s: &Settings, opener: &str) -> bool {
+    if !s.block_popups {
+        return true;
+    }
+    let host = url::Url::parse(opener).ok().and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase())).unwrap_or_default();
+    !host.is_empty() && s.popup_allowlist.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
 
 /// What a save changes that needs more than storing the new settings.
 #[derive(Debug, Default, PartialEq)]
@@ -113,6 +141,7 @@ impl Default for Settings {
             block_malware: true,
             block_popups: true,
             ad_allowlist: Vec::new(),
+            popup_allowlist: Vec::new(),
             max_concurrent: 3,
             home_page: "https://duckduckgo.com/".into(),
             show_overlay: true,
@@ -175,14 +204,8 @@ impl Settings {
         self.extra_lists.retain(|id| optional.contains(&id.as_str()));
         self.extra_lists.sort();
         self.extra_lists.dedup();
-        self.ad_allowlist = self
-            .ad_allowlist
-            .iter()
-            .map(|h| h.trim().trim_start_matches("www.").to_ascii_lowercase())
-            .filter(|h| !h.is_empty())
-            .collect();
-        self.ad_allowlist.sort();
-        self.ad_allowlist.dedup();
+        self.ad_allowlist = clean_hosts(&self.ad_allowlist);
+        self.popup_allowlist = clean_hosts(&self.popup_allowlist);
         if url::Url::parse(&self.home_page)
             .map(|u| !matches!(u.scheme(), "http" | "https"))
             .unwrap_or(true)
@@ -240,6 +263,20 @@ mod tests {
         for bad in ["", "proxy:3128", "file:///etc/passwd", "ftp://x", "http://"] {
             assert!(!valid_proxy(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn pop_ups_only_from_allowed_sites() {
+        let mut s = Settings { popup_allowlist: vec![" www.Bank.test ".into(), "https://tickets.test/buy".into(), "".into(), "two words".into()], ..Settings::default() };
+        s.sanitize();
+        assert_eq!(s.popup_allowlist, vec!["bank.test", "tickets.test"]);
+        assert!(s.block_popups, "blocked by default");
+        assert!(popup_allowed(&s, "https://www.bank.test/login"));
+        assert!(popup_allowed(&s, "https://pay.tickets.test/"));
+        assert!(!popup_allowed(&s, "https://ads.example/"));
+        assert!(!popup_allowed(&s, "https://notbank.test/"), "not a lookalike");
+        assert!(!popup_allowed(&s, "about:blank"));
+        assert!(popup_allowed(&Settings { block_popups: false, ..Settings::default() }, "https://ads.example/"));
     }
 
     #[test]

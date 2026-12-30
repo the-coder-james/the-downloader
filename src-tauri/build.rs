@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "blob_save",
     "mse_record_start",
     "set_ui_language",
+    "thumbnail",
     "crash_reports",
     "report_ui_crash",
     "open_crash_folder",

@@ -221,10 +221,33 @@ fn forward(data_dir: &Path, request: &Request) -> Result<Reply, String> {
     serde_json::from_str(answer.trim()).map_err(|e| format!("bad answer from the app: {e}"))
 }
 
+/// What browsers should start: this binary, or on Linux the AppImage file
+/// itself (its binary lives in a temporary mount that changes every run).
+pub fn app_path() -> Result<PathBuf, String> {
+    if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Ok(image);
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+/// Why the app can't be registered from `path`: a place that goes away or
+/// that another user or a disk image could fill with a different program.
+pub fn unsafe_location(path: &Path) -> Option<&'static str> {
+    let p = path.to_string_lossy();
+    let temporary = ["/tmp/", "/var/tmp/", "/private/tmp/", "/dev/shm/"].iter().any(|t| p.starts_with(t));
+    if temporary || p.contains("/AppTranslocation/") {
+        Some("The Downloader is running from a temporary place. Move it into your Applications folder (or a folder of your own), open it from there, then connect again.")
+    } else if p.starts_with("/Volumes/") && !p.starts_with("/Volumes/Macintosh HD/") {
+        Some("The Downloader is running from a disk image. Drag it into your Applications folder, open it from there, then connect again.")
+    } else {
+        None
+    }
+}
+
 /// Starts the app (this same binary, without arguments), detached from the
 /// browser so it keeps running when the connector exits.
 fn launch_app() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = app_path()?;
     let mut cmd = std::process::Command::new(exe);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)]
@@ -415,6 +438,35 @@ pub fn connect(target: &BrowserTarget, exe: &Path, manifest_dir: &Path) -> Resul
     }
 }
 
+/// The program a browser's registration of the app names, if it has one.
+fn registered_path(target: &BrowserTarget, manifest_dir: &Path) -> Option<PathBuf> {
+    let file = match &target.location {
+        Location::Dir { hosts, .. } => hosts.join(format!("{HOST_NAME}.json")),
+        Location::Registry { .. } => manifest_dir.join(format!("{HOST_NAME}.{}.json", target.id)),
+    };
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    json.get("path")?.as_str().map(PathBuf::from)
+}
+
+/// At start-up: registrations that name another copy of the app (it was
+/// moved, or an AppImage mount changed) are pointed at this one, so the
+/// extension keeps working and never starts a stale path. Only browsers the
+/// app is already connected to; only the app's own registration.
+pub fn refresh(manifest_dir: &Path) {
+    let Ok(exe) = app_path() else { return };
+    if unsafe_location(&exe).is_some() {
+        return;
+    }
+    for t in browsers().iter().filter(|t| t.connected) {
+        if registered_path(t, manifest_dir).is_some_and(|p| p != exe) {
+            match connect(t, &exe, manifest_dir) {
+                Ok(()) => log::info!("pointed the {} registration at this copy of the app", t.name),
+                Err(e) => log::warn!("could not update the {} registration: {e}", t.name),
+            }
+        }
+    }
+}
+
 /// Removes the app's registration from one browser (only its own file/key).
 pub fn disconnect(target: &BrowserTarget, manifest_dir: &Path) -> Result<(), String> {
     match &target.location {
@@ -436,6 +488,30 @@ pub fn disconnect(target: &BrowserTarget, manifest_dir: &Path) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_places_that_go_away_or_others_can_fill() {
+        for p in ["/tmp/.mount_TheDowXyz/usr/bin/the-downloader", "/private/var/folders/x/T/AppTranslocation/ABC/d/The Downloader.app/Contents/MacOS/the-downloader", "/Volumes/The Downloader/The Downloader.app/Contents/MacOS/the-downloader", "/var/tmp/a", "/dev/shm/a"] {
+            assert!(unsafe_location(Path::new(p)).is_some(), "{p}");
+        }
+        for p in ["/Applications/The Downloader.app/Contents/MacOS/the-downloader", "/home/kim/Apps/The_Downloader.AppImage", "/usr/bin/the-downloader", "/Volumes/Macintosh HD/Applications/x"] {
+            assert!(unsafe_location(Path::new(p)).is_none(), "{p}");
+        }
+    }
+
+    #[test]
+    fn reads_the_path_a_registration_names() {
+        let d = std::env::temp_dir().join(format!("tdl-reg-{}", uuid::Uuid::new_v4().simple()));
+        let t = BrowserTarget {
+            id: "chrome", name: "Chrome", firefox: false, present: true, connected: false,
+            location: Location::Dir { parent: d.clone(), hosts: d.join("NativeMessagingHosts") },
+        };
+        assert_eq!(registered_path(&t, &d), None);
+        connect(&t, Path::new("/Applications/The Downloader.app/Contents/MacOS/the-downloader"), &d).unwrap();
+        assert_eq!(registered_path(&t, &d).as_deref(), Some(Path::new("/Applications/The Downloader.app/Contents/MacOS/the-downloader")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    use crate::state::Recover;
 
     #[test]
     fn frames_messages() {
@@ -508,7 +584,7 @@ mod tests {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let s = seen.clone();
         serve(dir.clone(), "9.9.9".into(), move |r| {
-            s.lock().unwrap().push(r);
+            s.locked().push(r);
             Reply { ok: true, version: None, error: None }
         })
         .await
@@ -529,7 +605,7 @@ mod tests {
         .await
         .unwrap();
         assert!(sent.ok);
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(seen.locked().len(), 1);
 
         // Without the token: refused.
         let ep: Endpoint = serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT_FILE)).unwrap()).unwrap();

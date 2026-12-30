@@ -17,17 +17,25 @@ export function SettingsView() {
   const notify = useApp((s) => s.notify);
   const [draft, setDraft] = useState<Settings | null>(saved);
   const [allowText, setAllowText] = useState(saved?.adAllowlist.join("\n") ?? "");
+  const [popupText, setPopupText] = useState(saved?.popupAllowlist.join("\n") ?? "");
   const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     setDraft(saved);
     setAllowText(saved?.adAllowlist.join("\n") ?? "");
+    setPopupText(saved?.popupAllowlist.join("\n") ?? "");
   }, [saved]);
 
   if (!draft) return <div className="view"><LoaderCircle className="spin" /></div>;
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft({ ...draft, [k]: v });
+  /** The settings with the two site lists from their text boxes. */
+  const withLists = (s: Settings): Settings => ({
+    ...s,
+    adAllowlist: allowText.split(/\s+/).filter(Boolean),
+    popupAllowlist: popupText.split(/\s+/).filter(Boolean),
+  });
   const dirty =
-    JSON.stringify({ ...draft, adAllowlist: allowText.split(/\s+/).filter(Boolean) }) !== JSON.stringify(saved);
+    JSON.stringify(withLists(draft)) !== JSON.stringify(saved);
 
   async function pickFolder() {
     const dir = await open({ directory: true, defaultPath: draft!.downloadDir || undefined });
@@ -68,7 +76,7 @@ export function SettingsView() {
         <button
           className="primary"
           disabled={!dirty}
-          onClick={() => saveSettings({ ...draft, adAllowlist: allowText.split(/\s+/).filter(Boolean) })}
+          onClick={() => saveSettings(withLists(draft))}
         >
           {t("Save changes")}
         </button>
@@ -274,11 +282,18 @@ export function SettingsView() {
           </label>
         </div>
         <div className="setting">
+          <label htmlFor="pal">{t("Allow pop-ups on")}</label>
+          <div>
+            <textarea id="pal" rows={2} placeholder="example.com" value={popupText} onChange={(e) => setPopupText(e.target.value)} />
+            <p className="muted small">{t("One site per line. Its pages can open pop-ups, as new tabs. Dangerous sites are still blocked.")}</p>
+          </div>
+        </div>
+        <div className="setting">
           <label htmlFor="scr">{t("Anti-adblock fixes")}</label>
           <div>
             <label className="switch">
               <input id="scr" type="checkbox" checked={draft.scriptlets} onChange={(e) => set("scriptlets", e.target.checked)} />
-              {t("Run uBlock-style scriptlets from the lists (macOS)")}
+              {t("Run uBlock-style scriptlets from the lists")}
             </label>
             {blocker && draft.scriptlets && blocker.scriptlets !== "off" && (
               <p className={`small ${blocker.scriptlets.startsWith("error") ? "bad" : "muted"}`}>{t("Status: {status}", { status: tr(blocker.scriptlets) })}</p>

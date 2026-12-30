@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 
 use crate::detect::{self, PickedVideo};
 use crate::state::AppState;
+use crate::state::Recover;
 
 /// Webview label in window mode, and the label of that window.
 pub const WINDOW_TAB: &str = "browser";
@@ -61,6 +62,9 @@ pub struct Browser {
     bounds: Option<Bounds>,
     /// Whether the UI currently has room for the active tab (embedded mode).
     visible: bool,
+    /// The warning page each tab was sent to (show_danger): only that page
+    /// keeps the blocked address in the address bar, not any `data:` page.
+    warning_pages: std::collections::HashMap<String, String>,
 }
 
 impl Browser {
@@ -72,6 +76,19 @@ impl Browser {
     }
     pub fn active_tab(&self) -> Option<&Tab> {
         self.active.as_deref().and_then(|id| self.tab(id))
+    }
+
+    /// Removes a tab. If it was the active one, the tab that takes its place
+    /// becomes active (the next one, or the previous when it was last), like
+    /// browsers do.
+    fn remove_tab(&mut self, id: &str) {
+        let index = self.tabs.iter().position(|t| t.id == id);
+        self.tabs.retain(|t| t.id != id);
+        self.warning_pages.remove(id);
+        if self.active.as_deref() == Some(id) {
+            let next = index.map(|i| i.min(self.tabs.len().saturating_sub(1)));
+            self.active = next.and_then(|i| self.tabs.get(i)).map(|t| t.id.clone());
+        }
     }
 }
 
@@ -126,7 +143,7 @@ fn mode(app: &AppHandle) -> String {
 
 pub fn snapshot(app: &AppHandle) -> BrowserSnapshot {
     let state = app.state::<AppState>();
-    let b = state.browser.lock().unwrap();
+    let b = state.browser.locked();
     BrowserSnapshot { mode: mode(app), tabs: b.tabs.clone(), active: b.active.clone() }
 }
 
@@ -134,7 +151,7 @@ pub fn snapshot(app: &AppHandle) -> BrowserSnapshot {
 pub fn changed(app: &AppHandle) {
     let state = app.state::<AppState>();
     let (active, all) = {
-        let b = state.browser.lock().unwrap();
+        let b = state.browser.locked();
         (
             b.active_tab().map(|t| t.url.clone()).unwrap_or_default(),
             b.tabs.iter().map(|t| t.url.clone()).collect::<Vec<_>>(),
@@ -147,14 +164,14 @@ pub fn changed(app: &AppHandle) {
 /// The page shown in a browser webview: (url, title).
 pub fn page_of(app: &AppHandle, label: &str) -> (String, String) {
     let state = app.state::<AppState>();
-    let b = state.browser.lock().unwrap();
+    let b = state.browser.locked();
     b.tab(label).map(|t| (t.url.clone(), t.title.clone())).unwrap_or_default()
 }
 
 /// Any open browser webview (they all share one profile), for cookies.
 pub fn any_webview(app: &AppHandle) -> Option<Webview> {
     let state = app.state::<AppState>();
-    let ids: Vec<String> = state.browser.lock().unwrap().tabs.iter().map(|t| t.id.clone()).collect();
+    let ids: Vec<String> = state.browser.locked().tabs.iter().map(|t| t.id.clone()).collect();
     ids.iter().find_map(|id| app.get_webview(id))
 }
 
@@ -248,9 +265,11 @@ button {{ font: inherit; padding: 8px 16px; border-radius: 7px; border: 0; backg
 /// Shows the warning page in a tab, keeping the blocked address in the
 /// address bar.
 fn show_danger(app: &AppHandle, label: &str, blocked: &Url, why: Danger) {
+    let page = danger_page(blocked, why, app.state::<AppState>().japanese());
     {
         let state = app.state::<AppState>();
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
+        b.warning_pages.insert(label.to_string(), page.to_string());
         if let Some(tab) = b.tab_mut(label) {
             tab.url = blocked.to_string();
             tab.title = if state.japanese() { DANGER_TITLE_JA } else { DANGER_TITLE }.into();
@@ -258,7 +277,6 @@ fn show_danger(app: &AppHandle, label: &str, blocked: &Url, why: Danger) {
         }
     }
     changed(app);
-    let page = danger_page(blocked, why, app.state::<AppState>().japanese());
     let app = app.clone();
     let label = label.to_string();
     // Not from inside the navigation callback: navigate a moment later.
@@ -367,7 +385,9 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
         })
         .on_new_window(move |url, _features| {
             let state = popup_app.state::<AppState>();
-            if state.settings().block_popups || state.blocker.is_malicious(url.as_str()) {
+            let opener_url = page_of(&popup_app, &popup_label).0;
+            let allowed = crate::settings::popup_allowed(&state.settings(), &opener_url);
+            if !allowed || state.blocker.is_malicious(url.as_str()) {
                 notify_blocked(&popup_app, &url, "popup");
             } else {
                 // Embedded: open in a new tab. Window mode: in the same tab.
@@ -416,9 +436,11 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
         .on_page_load(move |webview, payload| {
             let state = load_app.state::<AppState>();
             let finished = {
-                let mut b = state.browser.lock().unwrap();
-                // Our own warning page (data:) keeps the blocked address shown.
-                if payload.url().scheme() == "data" {
+                let mut b = state.browser.locked();
+                // Our own warning page keeps the blocked address shown; any
+                // other data: page shows its own address.
+                let ours = b.warning_pages.get(webview.label()).is_some_and(|p| p == payload.url().as_str());
+                if ours {
                     if let Some(tab) = b.tab_mut(webview.label()) {
                         tab.loading = matches!(payload.event(), PageLoadEvent::Started);
                     }
@@ -441,7 +463,7 @@ fn webview_builder(app: &AppHandle, label: &str, url: Url) -> Result<WebviewBuil
         .on_document_title_changed(move |webview, title| {
             let title: String = title.chars().take(300).collect();
             let state = title_app.state::<AppState>();
-            let url = state.browser.lock().unwrap().tab_mut(webview.label()).map(|tab| {
+            let url = state.browser.locked().tab_mut(webview.label()).map(|tab| {
                 tab.title = title.clone();
                 tab.url.clone()
             });
@@ -481,7 +503,7 @@ pub fn places_changed(app: &AppHandle) {
 
 /// Whether `label` is the page being shown (the active tab, or the browser window's page).
 pub fn is_active(app: &AppHandle, label: &str) -> bool {
-    app.state::<AppState>().browser.lock().unwrap().active.as_deref() == Some(label)
+    app.state::<AppState>().browser.locked().active.as_deref() == Some(label)
 }
 
 pub fn focus_main(app: &AppHandle) {
@@ -500,7 +522,7 @@ pub(crate) fn home(app: &AppHandle) -> Url {
 fn arrange(app: &AppHandle) {
     let state = app.state::<AppState>();
     let (ids, active, bounds, visible) = {
-        let b = state.browser.lock().unwrap();
+        let b = state.browser.locked();
         (b.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>(), b.active.clone(), b.bounds, b.visible)
     };
     for id in ids.iter().filter(|id| id.starts_with(TAB_PREFIX)) {
@@ -534,7 +556,7 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
     let url = url.unwrap_or_else(|| home(app));
     let state = app.state::<AppState>();
     let (id, bounds) = {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         if b.tabs.len() >= MAX_TABS {
             return Err(format!("You can have up to {MAX_TABS} tabs open. Close one first."));
         }
@@ -545,7 +567,8 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
         (id, b.bounds)
     };
     let url_string = url.to_string();
-    let builder = webview_builder(app, &id, url)?;
+    let first = first_address(app, &url);
+    let builder = webview_builder(app, &id, first.clone())?;
     let window = app.get_window("main").ok_or("The main window is missing")?;
     let r = bounds.unwrap_or(Bounds { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
     // add_child waits for the main thread: keep it off the async workers.
@@ -558,18 +581,49 @@ pub async fn new_tab(app: &AppHandle, url: Option<Url>) -> Result<String, String
     .await
     .map_err(|e| e.to_string())?;
     if let Err(e) = created {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         b.tabs.retain(|t| t.id != id);
         b.active = b.tabs.last().map(|t| t.id.clone());
         drop(b);
         changed(app);
         return Err(format!("Could not open a tab: {e}"));
     }
+    // Closed (Ctrl/Cmd+W, or a mode change) while its page view was being
+    // created: close the view too, or it would float over the window.
+    if state.browser.locked().tab(&id).is_none() {
+        if let Some(w) = app.get_webview(&id) {
+            let _ = w.close();
+        }
+        arrange(app);
+        return Err("The tab was closed".into());
+    }
     crate::cblock::apply(app, &id, &url_string);
     crate::pagescript::apply(app, &id, &url_string);
+    continue_to(app, &id, &first, url);
     arrange(app);
     changed(app);
     Ok(id)
+}
+
+/// The address a new page view starts at. On Windows and Linux, scripts can
+/// only be added to a view that exists, so a first page with scriptlets is
+/// opened after a blank start (macOS puts them in at creation instead).
+fn first_address(app: &AppHandle, url: &Url) -> Url {
+    let needs_scripts = !cfg!(target_os = "macos") && !app.state::<AppState>().blocker.scriptlet_js(url.as_str()).is_empty();
+    if needs_scripts {
+        Url::parse("about:blank").expect("a valid URL")
+    } else {
+        url.clone()
+    }
+}
+
+/// After `first_address` started a view blank: its scripts are in, go on.
+fn continue_to(app: &AppHandle, label: &str, first: &Url, url: Url) {
+    if first != &url {
+        if let Some(w) = app.get_webview(label) {
+            let _ = w.navigate(url);
+        }
+    }
 }
 
 /// Window mode: the single browser window, created or reused.
@@ -585,7 +639,7 @@ fn open_window(app: &AppHandle, url: Url) -> Result<(), String> {
     }
     let state = app.state::<AppState>();
     {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         b.tabs = vec![Tab { id: WINDOW_TAB.into(), url: url.to_string(), title: String::new(), loading: true, zoom: 1.0 }];
         b.active = Some(WINDOW_TAB.into());
     }
@@ -602,18 +656,20 @@ fn open_window(app: &AppHandle, url: Url) -> Result<(), String> {
         .map(|(s, f)| s.to_logical::<f64>(f))
         .unwrap_or(LogicalSize::new(1280.0, 840.0));
     let url_string = url.to_string();
+    let first = first_address(app, &url);
     window
-        .add_child(webview_builder(app, WINDOW_TAB, url)?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
+        .add_child(webview_builder(app, WINDOW_TAB, first.clone())?.auto_resize(), LogicalPosition::new(0.0, 0.0), size)
         .map_err(|e| e.to_string())?;
     crate::cblock::apply(app, WINDOW_TAB, &url_string);
     crate::pagescript::apply(app, WINDOW_TAB, &url_string);
+    continue_to(app, WINDOW_TAB, &first, url);
     let closed_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
             crate::cblock::forget(WINDOW_TAB);
             crate::pagescript::forget(WINDOW_TAB);
             let state = closed_app.state::<AppState>();
-            let mut b = state.browser.lock().unwrap();
+            let mut b = state.browser.locked();
             b.tabs.clear();
             b.active = None;
             drop(b);
@@ -631,7 +687,7 @@ pub async fn open(app: &AppHandle, url: Option<Url>) -> Result<String, String> {
         open_window(app, url.clone())?;
         return Ok(url.to_string());
     }
-    let active = app.state::<AppState>().browser.lock().unwrap().active.clone();
+    let active = app.state::<AppState>().browser.locked().active.clone();
     match active.and_then(|id| app.get_webview(&id)) {
         Some(w) => w.navigate(url.clone()).map_err(|e| e.to_string())?,
         None => {
@@ -642,14 +698,14 @@ pub async fn open(app: &AppHandle, url: Option<Url>) -> Result<String, String> {
 }
 
 pub fn active_webview(app: &AppHandle) -> Result<Webview, String> {
-    let active = app.state::<AppState>().browser.lock().unwrap().active.clone();
+    let active = app.state::<AppState>().browser.locked().active.clone();
     active.and_then(|id| app.get_webview(&id)).ok_or_else(|| "No page is open".to_string())
 }
 
 pub fn select_tab(app: &AppHandle, id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
     {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         if b.tab(id).is_none() {
             return Err("No such tab".into());
         }
@@ -673,23 +729,14 @@ pub fn close_tab(app: &AppHandle, id: &str) -> Result<(), String> {
     crate::cblock::forget(id);
     crate::pagescript::forget(id);
     let state = app.state::<AppState>();
-    {
-        let mut b = state.browser.lock().unwrap();
-        let index = b.tabs.iter().position(|t| t.id == id);
-        b.tabs.retain(|t| t.id != id);
-        if b.active.as_deref() == Some(id) {
-            // Like browsers: activate the tab that took its place.
-            let next = index.map(|i| i.min(b.tabs.len().saturating_sub(1)));
-            b.active = next.and_then(|i| b.tabs.get(i)).map(|t| t.id.clone());
-        }
-    }
+    state.browser.locked().remove_tab(id);
     arrange(app);
     changed(app);
     Ok(())
 }
 
 pub fn close_all(app: &AppHandle) {
-    let ids: Vec<String> = app.state::<AppState>().browser.lock().unwrap().tabs.iter().map(|t| t.id.clone()).collect();
+    let ids: Vec<String> = app.state::<AppState>().browser.locked().tabs.iter().map(|t| t.id.clone()).collect();
     for id in ids {
         let _ = close_tab(app, &id);
     }
@@ -702,7 +749,7 @@ pub fn set_layout(app: &AppHandle, bounds: Option<Bounds>, visible: bool) {
     }
     let state = app.state::<AppState>();
     {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         if bounds.is_some() {
             b.bounds = bounds;
         }
@@ -716,7 +763,7 @@ pub fn zoom(app: &AppHandle, step: &str) -> Result<f64, String> {
     const LEVELS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
     let w = active_webview(app)?;
     let state = app.state::<AppState>();
-    let mut b = state.browser.lock().unwrap();
+    let mut b = state.browser.locked();
     let tab = b.tab_mut(w.label()).ok_or("No such tab")?;
     let current = tab.zoom;
     tab.zoom = match step {
@@ -736,7 +783,7 @@ pub fn spa_navigated(app: &AppHandle, label: &str, url: &str, title: Option<&str
     let Some(new) = detect::clean_url(url) else { return };
     let state = app.state::<AppState>();
     {
-        let mut b = state.browser.lock().unwrap();
+        let mut b = state.browser.locked();
         let Some(tab) = b.tab_mut(label) else { return };
         let same_origin = Url::parse(&tab.url).map(|old| old.origin() == new.origin()).unwrap_or(false);
         if !same_origin || tab.url == new.as_str() {
@@ -808,6 +855,25 @@ mod tests {
         assert_eq!(ja.matches("<script").count(), 1);
         // Markup characters in what is shown are escaped.
         assert_eq!(html_escape("<a href=\"x\">'&"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
+    }
+
+    #[test]
+    fn closing_a_tab_activates_its_neighbour() {
+        let tab = |id: &str| Tab { id: id.into(), url: String::new(), title: String::new(), loading: false, zoom: 1.0 };
+        let mut b = Browser { tabs: vec![tab("a"), tab("b"), tab("c")], active: Some("b".into()), ..Browser::default() };
+        b.warning_pages.insert("b".into(), "data:text/html,x".into());
+        b.remove_tab("b");
+        assert_eq!(b.active.as_deref(), Some("c"), "the next tab takes its place");
+        assert!(b.warning_pages.is_empty(), "its warning page is forgotten");
+        b.remove_tab("c");
+        assert_eq!(b.active.as_deref(), Some("a"), "the last one closed: the previous");
+        b.tabs.push(tab("d"));
+        b.remove_tab("d");
+        assert_eq!(b.active.as_deref(), Some("a"), "closing another tab keeps the active one");
+        b.remove_tab("a");
+        assert_eq!((b.tabs.len(), b.active.as_deref()), (0, None));
+        b.remove_tab("nothing");
+        assert_eq!(b.active, None);
     }
 
     #[test]

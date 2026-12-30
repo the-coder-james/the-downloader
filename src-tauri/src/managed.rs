@@ -19,6 +19,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::state::now_ms;
 use crate::tools;
+use crate::state::Recover;
 
 const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_BUILDS: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest";
@@ -316,7 +317,7 @@ fn read_manifest(dir: &Path) -> Manifest {
 }
 
 fn edit_manifest(dir: &Path, f: impl FnOnce(&mut Manifest)) {
-    let _guard = MANIFEST_LOCK.lock().unwrap();
+    let _guard = MANIFEST_LOCK.locked();
     let mut m = read_manifest(dir);
     f(&mut m);
     if let Ok(text) = serde_json::to_string_pretty(&m) {
@@ -338,20 +339,20 @@ pub fn entry(app: &AppHandle, tool: Tool) -> Option<ManagedEntry> {
 }
 
 pub fn is_installing(tool: Tool) -> bool {
-    INSTALLING.lock().unwrap().as_ref().is_some_and(|s| s.contains(&tool))
+    INSTALLING.locked().as_ref().is_some_and(|s| s.contains(&tool))
 }
 
 struct InstallGuard(Tool);
 impl InstallGuard {
     fn take(tool: Tool) -> Option<Self> {
-        let mut g = INSTALLING.lock().unwrap();
+        let mut g = INSTALLING.locked();
         let set = g.get_or_insert_with(HashSet::new);
         set.insert(tool).then_some(InstallGuard(tool))
     }
 }
 impl Drop for InstallGuard {
     fn drop(&mut self) {
-        if let Some(s) = INSTALLING.lock().unwrap().as_mut() {
+        if let Some(s) = INSTALLING.locked().as_mut() {
             s.remove(&self.0);
         }
     }

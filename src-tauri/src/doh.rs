@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
+use crate::state::{Recover, RecoverRw};
 
 pub struct Provider {
     pub id: &'static str,
@@ -154,15 +155,15 @@ impl Resolver {
                 .ok()
                 .map(|client| Active { provider: p, client })
         });
-        let changed = self.active.read().unwrap().as_ref().map(|a| a.provider.id) != next.as_ref().map(|a| a.provider.id);
-        *self.active.write().unwrap() = next;
+        let changed = self.active.read_lock().as_ref().map(|a| a.provider.id) != next.as_ref().map(|a| a.provider.id);
+        *self.active.write_lock() = next;
         if changed {
-            self.cache.lock().unwrap().clear();
+            self.cache.locked().clear();
         }
     }
 
     pub fn active(&self) -> Option<&'static str> {
-        self.active.read().unwrap().as_ref().map(|a| a.provider.id)
+        self.active.read_lock().as_ref().map(|a| a.provider.id)
     }
 
     async fn ask(client: &reqwest::Client, host: &str, name: &str, qtype: u16) -> Result<(Vec<IpAddr>, u32), String> {
@@ -187,13 +188,13 @@ impl Resolver {
             return Ok(vec![ip]);
         }
         let key = host.to_ascii_lowercase();
-        if let Some((ips, until)) = self.cache.lock().unwrap().get(&key) {
+        if let Some((ips, until)) = self.cache.locked().get(&key) {
             if *until > Instant::now() {
                 return Ok(ips.clone());
             }
         }
         let (client, provider_host) = {
-            let a = self.active.read().unwrap();
+            let a = self.active.read_lock();
             let a = a.as_ref().ok_or("DNS-over-HTTPS is off")?;
             (a.client.clone(), a.provider.host)
         };
@@ -222,7 +223,7 @@ impl Resolver {
             log::info!("DNS-over-HTTPS ({}): {key} -> {} address(es)", provider_host, ips.len());
         }
         let keep = Duration::from_secs(u64::from(ttl.clamp(30, 3600)));
-        self.cache.lock().unwrap().insert(key, (ips.clone(), Instant::now() + keep));
+        self.cache.locked().insert(key, (ips.clone(), Instant::now() + keep));
         Ok(ips)
     }
 }

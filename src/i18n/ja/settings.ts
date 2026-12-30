@@ -74,7 +74,7 @@ export const settings = {
   "Pop-ups": "ポップアップ",
   "Block pop-up windows (you can still open one from the notice)": "ポップアップウィンドウをブロックする（通知から開くこともできます）",
   "Anti-adblock fixes": "広告ブロック対策への対処",
-  "Run uBlock-style scriptlets from the lists (macOS)": "リストにある uBlock 形式のスクリプトレットを実行する（macOS）",
+  "Run uBlock-style scriptlets from the lists": "リストにある uBlock 形式のスクリプトレットを実行する",
   "Status: {status}": "状態: {status}",
   'Small scripts that defuse "please disable your ad blocker" walls, from rules in the lists (mostly "uBlock filters" under More lists). They come from uBlock Origin {version}: downloaded once, each file checked against a checksum built into the app, and converted with Deno (Settings → Tools). Off where ads are allowed.':
     "「広告ブロッカーを無効にしてください」という表示を解除する小さなスクリプトで、リストのルール（主に「その他のリスト」の「uBlock filters」）に基づきます。uBlock Origin {version} のものを一度だけダウンロードし、アプリに組み込まれたチェックサムでファイルごとに確認してから、Deno で変換します（設定 → ツール）。広告を許可したサイトではオフになります。",
@@ -85,6 +85,9 @@ export const settings = {
   "Looks up the sites the built-in browser opens over encrypted DNS-over-HTTPS, so your network can't see or change them. The provider sees them instead. If it can't be reached, pages won't load until you switch it off. Downloads by yt-dlp still use this computer's DNS.":
     "内蔵ブラウザが開くサイトを、暗号化された DNS-over-HTTPS で調べます。ネットワークから見られたり書き換えられたりしなくなる代わりに、プロバイダからは見えます。プロバイダに接続できないときは、オフにするまでページが読み込まれません。yt-dlp のダウンロードには引き続きこのコンピュータの DNS を使います。",
   "Allow ads on": "広告を許可するサイト",
+  "Allow pop-ups on": "ポップアップを許可するサイト",
+  "One site per line. Its pages can open pop-ups, as new tabs. Dangerous sites are still blocked.":
+    "1 行に 1 サイトです。そのサイトのページはポップアップを新しいタブとして開けます。危険なサイトは引き続きブロックされます。",
   "One site per line. Malware blocking still applies there.": "1 行に 1 サイトです。マルウェアのブロックはそこでも有効です。",
   "Filter lists": "フィルタリスト",
   ads: "広告",

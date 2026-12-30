@@ -14,6 +14,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::detect::{classify, clean_url};
 use crate::state::AppState;
+use crate::state::Recover;
 
 /// The last text looked at, so the same copy is offered only once.
 static LAST_SEEN: Mutex<String> = Mutex::new(String::new());
@@ -99,7 +100,7 @@ pub fn check(app: &AppHandle) {
         return;
     }
     {
-        let mut last = LAST_SEEN.lock().unwrap();
+        let mut last = LAST_SEEN.locked();
         if *last == text {
             return;
         }
@@ -108,7 +109,7 @@ pub fn check(app: &AppHandle) {
     let Some(url) = video_link(&text) else { return };
     let url = url.to_string();
     // Already in the Downloads list: nothing to offer.
-    if state.jobs.lock().unwrap().values().any(|j| j.info.url == url) {
+    if state.jobs.locked().values().any(|j| j.info.url == url) {
         return;
     }
     let _ = app.emit_to("main", "clipboard-link", ClipboardLink { url });
@@ -116,7 +117,7 @@ pub fn check(app: &AppHandle) {
 
 /// Forget the last copy, so turning the setting on offers what is copied now.
 pub fn reset() {
-    LAST_SEEN.lock().unwrap().clear();
+    LAST_SEEN.locked().clear();
 }
 
 #[cfg(test)]

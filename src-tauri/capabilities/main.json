@@ -30,6 +30,7 @@
     "allow-blob-save",
     "allow-mse-record-start",
     "allow-set-ui-language",
+    "allow-thumbnail",
     "allow-crash-reports",
     "allow-report-ui-crash",
     "allow-open-crash-folder",

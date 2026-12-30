@@ -29,6 +29,15 @@ describe("Save changes", () => {
     await vi.waitFor(() => expect(useApp.getState().toasts.map((t) => t.text)).toContain("Settings saved"));
   });
 
+  it("sends the sites allowed to open pop-ups", async () => {
+    const backend = fakeBackend({ save_settings: (a: Record<string, unknown>) => a.settings, tool_status: { tools: [] } });
+    render(<SettingsView />);
+    await userEvent.type(screen.getByLabelText("Allow pop-ups on"), "tickets.test\n\n bank.test ");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await vi.waitFor(() => expect(backend.argsOf("save_settings")).toHaveLength(1));
+    expect((backend.argsOf("save_settings")[0].settings as Settings).popupAllowlist).toEqual(["tickets.test", "bank.test"]);
+  });
+
   it("switches the interface language when saved", async () => {
     const backend = fakeBackend({ save_settings: (a: Record<string, unknown>) => a.settings, tool_status: { tools: [] } });
     render(<SettingsView />);

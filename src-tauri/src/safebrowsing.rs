@@ -22,6 +22,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use url::Url;
+use crate::state::Recover;
 
 const API: &str = "https://safebrowsing.googleapis.com/v5/hashes:search";
 const KEYRING_SERVICE: &str = "dev.thedownloader.desktop";
@@ -289,7 +290,7 @@ pub struct Checker {
 
 impl Checker {
     fn stored_key(&self) -> Option<String> {
-        let mut k = self.key.lock().unwrap();
+        let mut k = self.key.locked();
         if k.is_none() {
             *k = Some(entry().ok().and_then(|e| e.get_password().ok()));
         }
@@ -301,7 +302,7 @@ impl Checker {
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().unwrap().clone()
+        self.last_error.locked().clone()
     }
 
     /// Checks the key works with Google, then saves it in the credential store.
@@ -314,9 +315,9 @@ impl Checker {
         let probe = Url::parse("https://example.com/").expect("valid");
         Self::lookup(key, &probe).await?;
         entry()?.set_password(key).map_err(|e| format!("Could not save the key in the system's credential store: {e}"))?;
-        *self.key.lock().unwrap() = Some(Some(key.to_string()));
-        *self.last_error.lock().unwrap() = None;
-        self.cache.lock().unwrap().clear();
+        *self.key.locked() = Some(Some(key.to_string()));
+        *self.last_error.locked() = None;
+        self.cache.locked().clear();
         Ok(())
     }
 
@@ -325,8 +326,8 @@ impl Checker {
             Ok(()) | Err(keyring_core::Error::NoEntry) => {}
             Err(e) => return Err(format!("Could not remove the key: {e}")),
         }
-        *self.key.lock().unwrap() = Some(None);
-        self.cache.lock().unwrap().clear();
+        *self.key.locked() = Some(None);
+        self.cache.locked().clear();
         Ok(())
     }
 
@@ -337,7 +338,7 @@ impl Checker {
     /// A cached verdict, if any (unsafe verdicts only while fresh).
     pub fn cached(&self, url: &Url) -> Option<Vec<String>> {
         let key = Self::cache_key(url)?;
-        let cache = self.cache.lock().unwrap();
+        let cache = self.cache.locked();
         cache.get(&key).filter(|(_, until)| *until > Instant::now()).map(|(t, _)| t.clone())
     }
 
@@ -390,11 +391,11 @@ impl Checker {
             Ok((threats, duration)) => {
                 let keep = if threats.is_empty() { (*duration).min(MAX_SAFE_AGE) } else { (*duration).min(MAX_UNSAFE_AGE) };
                 if let Some(k) = Self::cache_key(url) {
-                    self.cache.lock().unwrap().insert(k, (threats.clone(), Instant::now() + keep));
+                    self.cache.locked().insert(k, (threats.clone(), Instant::now() + keep));
                 }
-                *self.last_error.lock().unwrap() = None;
+                *self.last_error.locked() = None;
             }
-            Err(e) => *self.last_error.lock().unwrap() = Some(e.clone()),
+            Err(e) => *self.last_error.locked() = Some(e.clone()),
         }
         result.map(|(t, _)| t)
     }

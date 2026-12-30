@@ -17,6 +17,7 @@ use adblock::Engine;
 use serde::Serialize;
 
 use crate::state::now_ms;
+use crate::state::{Recover, RecoverRw};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -319,7 +320,7 @@ impl Blocker {
     pub fn configure(&self, ads: bool, malware: bool, allowlist: Vec<String>) {
         self.ads_enabled.store(ads, Ordering::Relaxed);
         self.malware_enabled.store(malware, Ordering::Relaxed);
-        *self.allowlist.write().unwrap() = allowlist;
+        *self.allowlist.write_lock() = allowlist;
         self.bump();
     }
 
@@ -329,7 +330,7 @@ impl Blocker {
         let mut ids: Vec<String> = ids.iter().filter(|i| optional_ids().contains(&i.as_str())).cloned().collect();
         ids.sort();
         ids.dedup();
-        let mut current = self.extra.write().unwrap();
+        let mut current = self.extra.write_lock();
         if *current == ids {
             return false;
         }
@@ -341,7 +342,7 @@ impl Blocker {
 
     /// The lists in use: the default ones and the optional ones switched on.
     fn active_lists(&self) -> Vec<&'static FilterList> {
-        let extra = self.extra.read().unwrap();
+        let extra = self.extra.read_lock();
         LISTS.iter().filter(|l| l.default_on || extra.iter().any(|e| e == l.id)).collect()
     }
 
@@ -352,8 +353,8 @@ impl Blocker {
 
     /// The active tab's page, and the pages of all open tabs.
     pub fn set_pages(&self, active: &str, all: &[String]) {
-        *self.page_host.write().unwrap() = host_of(active);
-        *self.open_hosts.write().unwrap() = all.iter().map(|u| host_of(u)).filter(|h| !h.is_empty()).collect();
+        *self.page_host.write_lock() = host_of(active);
+        *self.open_hosts.write_lock() = all.iter().map(|u| host_of(u)).filter(|h| !h.is_empty()).collect();
     }
 
     #[cfg(test)]
@@ -370,7 +371,7 @@ impl Blocker {
     }
 
     fn ads_allowed_on_page(&self) -> bool {
-        let page = self.page_host.read().unwrap().clone();
+        let page = self.page_host.read_lock().clone();
         !page.is_empty()
             && self
                 .allowlist
@@ -385,7 +386,7 @@ impl Blocker {
             Category::Ads => self.blocked_ads.fetch_add(1, Ordering::Relaxed),
             Category::Malware => self.blocked_malware.fetch_add(1, Ordering::Relaxed),
         };
-        let mut r = self.recent.lock().unwrap();
+        let mut r = self.recent.locked();
         // Collapse repeats of the same host in a row.
         if r.back().map(|e| e.host == host).unwrap_or(false) {
             return;
@@ -399,7 +400,7 @@ impl Blocker {
     }
 
     fn engine_blocks(engine: &RwLock<Option<Arc<Engine>>>, url: &str, source: &str, kind: &str) -> bool {
-        let engine = engine.read().unwrap().clone();
+        let engine = engine.read_lock().clone();
         let Some(engine) = engine else { return false };
         match Request::new(url, source, kind, "GET") {
             Ok(req) => engine.check_network_request(&req).should_block(),
@@ -430,10 +431,10 @@ impl Blocker {
         if !self.ads_enabled.load(Ordering::Relaxed) || self.ads_allowed_on_page() {
             return None;
         }
-        let page_host = self.page_host.read().unwrap().clone();
+        let page_host = self.page_host.read_lock().clone();
         // Never block a site the user chose to open, in any tab.
         if (!page_host.is_empty() && host_matches(&host, &page_host))
-            || self.open_hosts.read().unwrap().iter().any(|h| host_matches(&host, h))
+            || self.open_hosts.read_lock().iter().any(|h| host_matches(&host, h))
         {
             return None;
         }
@@ -447,12 +448,29 @@ impl Blocker {
         None
     }
 
+    /// A request a page makes, checked in full: address, page and type. For
+    /// web engines that show the app every request (WebView2 on Windows),
+    /// where the proxy only sees host names of HTTPS requests. Ad and tracker
+    /// rules only; the page itself (a navigation) is never blocked here.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn blocks_request(&self, url: &str, page: &str, kind: &str) -> bool {
+        let host = host_of(url);
+        if host.is_empty() || kind == "document" || !self.ads_wanted_on(page) {
+            return false;
+        }
+        if Self::engine_blocks(&self.ads, url, page, kind) {
+            self.note(&host, Category::Ads);
+            return true;
+        }
+        false
+    }
+
     /// Whether ad blocking applies on a page: ads on, and the site not on
     /// "Allow ads on".
     pub fn ads_wanted_on(&self, url: &str) -> bool {
         let host = host_of(url);
         self.ads_enabled.load(Ordering::Relaxed)
-            && !self.allowlist.read().unwrap().iter().any(|d| !host.is_empty() && host_matches(&host, d))
+            && !self.allowlist.read_lock().iter().any(|d| !host.is_empty() && host_matches(&host, d))
     }
 
     /// The text of each downloaded ad list (for the content blocker), or the
@@ -477,10 +495,10 @@ impl Blocker {
             return None;
         }
         let host = host_of(url);
-        if self.allowlist.read().unwrap().iter().any(|d| host_matches(&host, d)) {
+        if self.allowlist.read_lock().iter().any(|d| host_matches(&host, d)) {
             return None;
         }
-        let engine = self.ads.read().unwrap().clone()?;
+        let engine = self.ads.read_lock().clone()?;
         let res = engine.url_cosmetic_resources(url);
         if res.hide_selectors.is_empty() {
             return None;
@@ -520,7 +538,7 @@ impl Blocker {
         }
         let mut engine = Engine::new_with_filter_set(set);
         if category == Category::Ads {
-            if let Some(res) = self.scriptlet_resources.read().unwrap().clone() {
+            if let Some(res) = self.scriptlet_resources.read_lock().clone() {
                 engine.use_resources(res);
             }
         }
@@ -530,45 +548,45 @@ impl Blocker {
     /// Hands the scriptlet resources to the ad engine (rebuilds it).
     pub fn set_scriptlet_resources(&self, resources: Vec<adblock::resources::Resource>) {
         let n = resources.iter().filter(|r| !r.name.ends_with(".fn")).count();
-        let _guard = self.build_lock.lock().unwrap();
-        *self.scriptlet_resources.write().unwrap() = Some(resources);
+        let _guard = self.build_lock.locked();
+        *self.scriptlet_resources.write_lock() = Some(resources);
         let (ads, _) = self.build(Category::Ads);
-        *self.ads.write().unwrap() = ads.map(Arc::new);
-        *self.scriptlets_state.write().unwrap() = format!("ready ({n} scriptlets)");
+        *self.ads.write_lock() = ads.map(Arc::new);
+        *self.scriptlets_state.write_lock() = format!("ready ({n} scriptlets)");
         self.bump();
     }
 
     pub fn set_scriptlets_on(&self, on: bool) {
         self.scriptlets_on.store(on, Ordering::Relaxed);
         if !on {
-            *self.scriptlets_state.write().unwrap() = "off".into();
+            *self.scriptlets_state.write_lock() = "off".into();
         }
         self.bump();
     }
 
     pub fn set_scriptlets_state(&self, state: &str) {
-        *self.scriptlets_state.write().unwrap() = state.into();
+        *self.scriptlets_state.write_lock() = state.into();
         self.bump();
     }
 
     /// The scriptlets to run on a page (empty: none), when switched on and ads
     /// are blocked there.
     pub fn scriptlet_js(&self, url: &str) -> String {
-        if !self.scriptlets_on.load(Ordering::Relaxed) || !self.ads_wanted_on(url) || self.scriptlet_resources.read().unwrap().is_none() {
+        if !self.scriptlets_on.load(Ordering::Relaxed) || !self.ads_wanted_on(url) || self.scriptlet_resources.read_lock().is_none() {
             return String::new();
         }
-        let Some(engine) = self.ads.read().unwrap().clone() else { return String::new() };
+        let Some(engine) = self.ads.read_lock().clone() else { return String::new() };
         engine.url_cosmetic_resources(url).injected_script
     }
 
     /// (Re)builds both engines from the list files on disk. Slow: run it off
     /// the main thread.
     pub fn load(&self) {
-        let _guard = self.build_lock.lock().unwrap();
+        let _guard = self.build_lock.locked();
         let (ads, _) = self.build(Category::Ads);
-        *self.ads.write().unwrap() = ads.map(Arc::new);
+        *self.ads.write_lock() = ads.map(Arc::new);
         let (malware, _) = self.build(Category::Malware);
-        *self.malware.write().unwrap() = malware.map(Arc::new);
+        *self.malware.write_lock() = malware.map(Arc::new);
         self.bump();
     }
 
@@ -648,7 +666,7 @@ impl Blocker {
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_millis() as u64),
                     optional: !l.default_on,
-                    enabled: l.default_on || self.extra.read().unwrap().iter().any(|e| e == l.id),
+                    enabled: l.default_on || self.extra.read_lock().iter().any(|e| e == l.id),
                     group: l.group.into(),
                 }
             })
@@ -659,11 +677,11 @@ impl Blocker {
             blocked_ads: self.blocked_ads.load(Ordering::Relaxed),
             blocked_malware: self.blocked_malware.load(Ordering::Relaxed),
             updating: self.updating.load(Ordering::Relaxed),
-            ready: self.ads.read().unwrap().is_some(),
+            ready: self.ads.read_lock().is_some(),
             full_url_rules: crate::cblock::rules_in_use(),
-            scriptlets: self.scriptlets_state.read().unwrap().clone(),
+            scriptlets: self.scriptlets_state.read_lock().clone(),
             lists,
-            recent: self.recent.lock().unwrap().iter().rev().cloned().collect(),
+            recent: self.recent.locked().iter().rev().cloned().collect(),
         }
     }
 }
@@ -674,16 +692,31 @@ pub fn blocker_with(ads: &str, malware: &str) -> Blocker {
     let b = Blocker::new(std::env::temp_dir(), true, true, vec![]);
     let mut a = FilterSet::new(false);
     a.add_filter_list(ads.to_string(), ParseOptions::default());
-    *b.ads.write().unwrap() = Some(Arc::new(Engine::new_with_filter_set(a)));
+    *b.ads.write_lock() = Some(Arc::new(Engine::new_with_filter_set(a)));
     let mut m = FilterSet::new(false);
     m.add_filter_list(malware.to_string(), ParseOptions::default());
-    *b.malware.write().unwrap() = Some(Arc::new(Engine::new_with_filter_set(m)));
+    *b.malware.write_lock() = Some(Arc::new(Engine::new_with_filter_set(m)));
     b
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_whole_requests() {
+        let b = blocker_with("/ads/*.js\n||tracker.test^$third-party", "");
+        // A first-party ad path: what the proxy can't see over HTTPS.
+        assert!(b.blocks_request("https://news.test/ads/banner.js", "https://news.test/story", "script"));
+        assert!(!b.blocks_request("https://news.test/app.js", "https://news.test/story", "script"));
+        assert!(b.blocks_request("https://tracker.test/p.gif", "https://news.test/story", "image"));
+        assert!(!b.blocks_request("https://news.test/ads/banner.js", "https://news.test/", "document"), "never the page itself");
+        assert_eq!(b.status().blocked_ads, 2, "counted");
+        b.configure(true, true, vec!["news.test".into()]);
+        assert!(!b.blocks_request("https://news.test/ads/banner.js", "https://news.test/story", "script"), "Allow ads on");
+        b.configure(false, true, vec![]);
+        assert!(!b.blocks_request("https://tracker.test/p.gif", "https://news.test/story", "image"), "ads off");
+    }
 
     #[test]
     fn blocks_ad_hosts_but_not_the_page_itself() {

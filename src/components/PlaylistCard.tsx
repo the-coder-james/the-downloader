@@ -5,6 +5,7 @@ import { PRESETS, duration, presetLabel } from "../lib/format";
 import { plural, t } from "../i18n";
 import { useApp } from "../store";
 import { Segmented } from "./Segmented";
+import { Thumb } from "./Thumb";
 
 interface Props {
   result: ProbeResult;
@@ -85,11 +86,7 @@ export function PlaylistCard({ result, playlist, onQueued }: Props) {
     <div className="probe-card">
       <div className="probe-head">
         <div className="thumb">
-          {result.thumbnail ? (
-            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" />
-          ) : (
-            <ListVideo size={32} aria-hidden />
-          )}
+          <Thumb url={result.thumbnail} fallback={<ListVideo size={32} aria-hidden />} />
         </div>
         <div className="probe-meta">
           <h2 title={result.title}>{result.title}</h2>

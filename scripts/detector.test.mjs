@@ -42,7 +42,10 @@ const STUB = `
           len: args.byteLength, head: Array.from(args.slice(0, 4)) });
       }
       if (cmd === "mse_end") window.__blob.push({ cmd, ...args });
-      if (cmd === "page_config") return Promise.resolve({ css: "#ad-box { display: none !important; }", overlay: true });
+      if (cmd === "page_config") {
+        (window.__configs = window.__configs || []).push((args && args.frameUrl) || null);
+        return Promise.resolve({ css: "#ad-box { display: none !important; }", overlay: true });
+      }
       return Promise.resolve(null);
     },
   };
@@ -112,7 +115,7 @@ const BLOB_EMBED = `<!doctype html><html><body style="margin:0">
   document.getElementById("v").src = window.__blobUrl;
 </script></body></html>`;
 
-const EMBED = `<!doctype html><html><body><script>fetch("/embed/movie.mpd")</script></body></html>`;
+const EMBED = `<!doctype html><html><body><div id="ad-box">AD</div><script>fetch("/embed/movie.mpd")</script></body></html>`;
 
 const server = createServer((req, res) => {
   const url = req.url || "/";
@@ -242,6 +245,11 @@ try {
   check(!!blobPick && blobPick.blobUrl === blobUrl && blobPick.mime === "blob", "picking a video that plays a whole Blob carries its blob: URL");
 
   check(await blobFrame.evaluate(() => !window.__TAURI_INTERNALS__), "the iframe has no IPC of its own, as in the app");
+  // Element-hiding rules reach the cross-origin iframe too, for its own address.
+  await embedFrame.waitForFunction(() => getComputedStyle(document.getElementById("ad-box")).display === "none", { timeout: 5000 }).catch(() => {});
+  check((await embedFrame.evaluate(() => getComputedStyle(document.getElementById("ad-box")).display)) === "none", "an embedded frame gets the element-hiding rules for its own address");
+  check((await page.evaluate(() => window.__configs || [])).some((u) => u && u.endsWith("/embed")), "it asks with its own address, through the top frame");
+  const relaysBefore = { blob: await blobFrame.evaluate(() => window.__relayed), embed: await embedFrame.evaluate(() => window.__relayed) };
   await page.evaluate((u) => window.__tdlPull("tok-1", u), blobUrl);
   await page.evaluate(() => window.__tdlPull("tok-2", "blob:http://localhost:1/not-made-here"));
   await page.waitForFunction(() => window.__blob.some((x) => x.cmd === "blob_done"), { timeout: 10_000 }).catch(() => {});
@@ -254,8 +262,8 @@ try {
   );
   check(chunks.every((c) => c.token === "tok-1") && chunks[0].head.slice(4, 8).join() === "102,116,121,112", "chunks carry the token and the file's own bytes");
   check(!!done && done.size === BLOB_SIZE && done.error === null && chunks.reduce((n, c) => n + c.len, 0) === BLOB_SIZE, "then says it is done, with the full size");
-  const blobRelays = await blobFrame.evaluate(() => window.__relayed);
-  const embedRelays = await embedFrame.evaluate(() => window.__relayed);
+  const blobRelays = (await blobFrame.evaluate(() => window.__relayed)) - relaysBefore.blob;
+  const embedRelays = (await embedFrame.evaluate(() => window.__relayed)) - relaysBefore.embed;
   check(blobRelays === chunks.length + 1 && embedRelays === 0 && !sent.some((x) => x.token === "tok-2"), "frames that did not make the blob send nothing");
   const spySaw = await spyFrame.evaluate(() => window.__sawPull);
   const embedSaw = await embedFrame.evaluate(() => window.__sawPull);

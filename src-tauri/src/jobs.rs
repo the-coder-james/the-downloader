@@ -12,8 +12,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::state::{now_ms, AppState, Job, Stop};
 use crate::{cookies, detect, errors, history, tools, ytdlp};
+use crate::settings::Settings;
+use crate::state::Recover;
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadRequest {
     pub url: String,
@@ -69,11 +71,22 @@ pub fn folder_name(raw: &str) -> Option<String> {
         .take(120)
         .collect();
     let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"];
-    if trimmed.is_empty() || reserved.contains(&trimmed.to_ascii_uppercase().as_str()) {
+    if trimmed.is_empty() || windows_device_name(trimmed) {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+/// A name Windows treats as a device, also with an extension ("NUL.txt"):
+/// files there would go to the device, not into a folder.
+fn windows_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    // COM0–COM9 and LPT0–LPT9, also with a superscript ¹, ² or ³.
+    let rest = base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT"));
+    matches!(rest, Some(d) if d.chars().count() == 1 && d.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -286,7 +299,7 @@ fn add(app: &AppHandle, request: DownloadRequest) -> Result<JobInfo, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let info = JobInfo::new(&id, &request, &quality);
     let (tx, rx) = oneshot::channel();
-    state.jobs.lock().unwrap().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx), pid: None });
+    state.jobs.locked().insert(id.clone(), Job { info: info.clone(), cancel: Some(tx), pid: None });
     log::info!("job {id} queued ({}, {quality})", host(&request.url));
     emit(app, &info);
     spawn_run(app, id, request, rx);
@@ -337,6 +350,110 @@ fn check_times(r: &DownloadRequest, now: u64) -> Result<(), String> {
     }
 }
 
+/// What a download keeps between yt-dlp's output lines.
+#[derive(Default)]
+struct Lines {
+    /// yt-dlp fetches video and audio as separate streams, one after the other.
+    parts_done: u32,
+    in_part: bool,
+    last_error: Option<String>,
+    /// The last lines that weren't ours, for an error without "ERROR:".
+    tail: Vec<String>,
+    /// Where yt-dlp writes (live recordings are kept from its .part file).
+    dest: Option<PathBuf>,
+}
+
+/// What a line changed, for sending the job to the UI.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Seen {
+    Nothing,
+    /// Progress: sent at most every 200 ms, unless `now` (a part began or ended).
+    Progress { now: bool },
+    /// Anything else about the job: sent right away.
+    Changed,
+    /// A saved-file path outside the download folder: ignored.
+    Refused,
+}
+
+/// Applies one line of yt-dlp's output (already passed through `ours`) to
+/// the job. Kept apart from the process plumbing so it can be tested with
+/// scripted output.
+fn read_line(st: &mut Lines, j: &mut JobInfo, line: &str, is_err: bool, out_dir: &Path, now: u64) -> Seen {
+    if let Some(p) = parse_progress(line).filter(|p| !p.subtitle) {
+        let finished = p.status == "finished";
+        let mut force = false;
+        if finished && st.in_part {
+            st.parts_done += 1;
+            st.in_part = false;
+            force = true;
+        } else if !finished && !st.in_part {
+            st.in_part = true;
+            force = true;
+        }
+        // A step yt-dlp ran before or between downloads (converting
+        // subtitles, fixing a part) said "processing": downloading again.
+        if j.status == JobStatus::Processing && !finished {
+            j.status = JobStatus::Downloading;
+            j.stage = None;
+            force = true;
+        }
+        if j.status == JobStatus::Downloading {
+            j.part = if finished { st.parts_done.max(1) } else { st.parts_done + 1 };
+            j.progress = if finished { 100.0 } else { p.percent().unwrap_or(j.progress) };
+            j.downloaded_bytes = p.downloaded;
+            j.total_bytes = p.total;
+            j.speed = p.speed;
+            j.eta = p.eta;
+        }
+        return Seen::Progress { now: force };
+    }
+    if let Some(pp) = line.strip_prefix("TDLPP|") {
+        j.status = JobStatus::Processing;
+        j.stage = Some(ytdlp::describe_postprocessor(pp.split('|').nth(1).unwrap_or("")));
+        j.speed = None;
+        j.eta = None;
+        return Seen::Changed;
+    }
+    if let Some(title) = line.strip_prefix("TDLTITLE:") {
+        let title = json_text(title).map(|t| t.trim().to_string()).unwrap_or_default();
+        if j.title == j.url && !title.is_empty() && title != "NA" {
+            j.title = title.chars().take(300).collect();
+            return Seen::Changed;
+        }
+        return Seen::Nothing;
+    }
+    if line.trim() == "TDLLIVE:True" {
+        j.live = true;
+        j.recording_since.get_or_insert(now);
+        j.stage = Some("Recording".into());
+        return Seen::Changed;
+    }
+    if let Some(path) = line.strip_prefix("TDLDEST:") {
+        if let Some(p) = json_text(path).map(PathBuf::from).filter(|p| within(out_dir, p)) {
+            st.dest = Some(p);
+        }
+        return Seen::Nothing;
+    }
+    if let Some(path) = line.strip_prefix("TDLFILE:") {
+        return match json_text(path).filter(|p| within(out_dir, Path::new(p))) {
+            Some(path) => {
+                j.file_path = Some(path);
+                Seen::Changed
+            }
+            None => Seen::Refused,
+        };
+    }
+    if is_err && line.starts_with("ERROR:") {
+        st.last_error = Some(line.trim_start_matches("ERROR:").trim().to_string());
+    } else if !line.trim().is_empty() {
+        st.tail.push(line.to_string());
+        if st.tail.len() > 20 {
+            st.tail.remove(0);
+        }
+    }
+    Seen::Nothing
+}
+
 /// A line from yt-dlp, with this run's marker turned back into "TDL". A line
 /// that starts with "TDL" without the marker is not ours and can never be
 /// read as one.
@@ -374,7 +491,7 @@ pub fn resume_scheduled(app: &AppHandle, id: &str) {
     let state = app.state::<AppState>();
     let (tx, rx) = oneshot::channel();
     let request = {
-        let mut jobs = state.jobs.lock().unwrap();
+        let mut jobs = state.jobs.locked();
         let Some(job) = jobs.get_mut(id) else { return };
         job.cancel = Some(tx);
         let mut r = job.info.request();
@@ -392,7 +509,7 @@ pub fn next_rev() -> u64 {
 
 fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut JobInfo)) -> Option<JobInfo> {
     let state = app.state::<AppState>();
-    let mut jobs = state.jobs.lock().unwrap();
+    let mut jobs = state.jobs.locked();
     let job = jobs.get_mut(id)?;
     f(&mut job.info);
     // Taken while the list is locked, so revisions follow the order of changes.
@@ -435,9 +552,24 @@ async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut 
         j.status = JobStatus::Downloading;
         j.stage = Some("Checking the stream".into());
     });
-    if let Err(e) = crate::nre::check_manifest(&req.url, req.referer.as_deref()).await {
-        set(app, id, |j| j.fail(&e));
-        return;
+    // Up to a few fetches: Cancel must not wait for them.
+    let checked = tokio::select! {
+        r = crate::nre::check_manifest(&req.url, req.referer.as_deref()) => Some(r),
+        _ = &mut *cancel => None,
+    };
+    match checked {
+        None => {
+            set(app, id, |j| {
+                j.status = JobStatus::Cancelled;
+                j.finished_at = Some(now_ms());
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            set(app, id, |j| j.fail(&e));
+            return;
+        }
+        Some(Ok(())) => {}
     }
     let mut dir = PathBuf::from(&settings.download_dir);
     if let Some(sub) = req.subfolder.as_deref().and_then(folder_name) {
@@ -477,7 +609,7 @@ async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut 
             return;
         }
     };
-    if let Some(job) = state.jobs.lock().unwrap().get_mut(id) {
+    if let Some(job) = state.jobs.locked().get_mut(id) {
         job.pid = child.id();
     }
     set(app, id, |j| {
@@ -541,7 +673,14 @@ async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut 
     let ok = child.wait().await.map(|s| s.success()).unwrap_or(false);
     clear_pid(app, id);
     let _ = std::fs::remove_dir_all(&tmp);
-    match crate::nre::output_file(&dir, &save_name) {
+    let output = crate::nre::output_file(&dir, &save_name);
+    if let Some(path) = output.as_deref().filter(|p| crate::nre::output_encrypted(p)) {
+        log::info!("job {id}: the result is encrypted; removed it");
+        let _ = std::fs::remove_file(path);
+        set(app, id, |j| j.fail(crate::nre::DRM_REASON));
+        return;
+    }
+    match output {
         Some(path) if ok => set(app, id, |j| {
             j.status = JobStatus::Done;
             j.progress = 100.0;
@@ -560,7 +699,7 @@ async fn run_nre(app: &AppHandle, id: &str, req: &DownloadRequest, cancel: &mut 
 }
 
 fn clear_pid(app: &AppHandle, id: &str) {
-    if let Some(job) = app.state::<AppState>().jobs.lock().unwrap().get_mut(id) {
+    if let Some(job) = app.state::<AppState>().jobs.locked().get_mut(id) {
         job.pid = None;
     }
 }
@@ -797,7 +936,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
-    let mut child = match child {
+    let child = match child {
         Ok(c) => c,
         Err(e) => {
             let msg = format!("Could not start yt-dlp: {e}");
@@ -805,21 +944,70 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             return;
         }
     };
-    if let Some(job) = state.jobs.lock().unwrap().get_mut(&id) {
-        job.pid = child.id();
+    drive(&AppJob { app: &app, id: &id }, child, &marker, &out_dir, &settings, &mut cancel).await;
+    drop(slot);
+}
+
+/// Where a running download reports to: the app (its job list and the UI),
+/// or a test.
+trait JobHost {
+    fn id(&self) -> &str;
+    /// The job as it is now.
+    fn info(&self) -> Option<JobInfo>;
+    /// Changes the job, without telling the UI; returns it as it is now.
+    fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo>;
+    /// Sends the job to the UI.
+    fn emit(&self, info: &JobInfo);
+    /// Changes the job and tells the UI (and, in the app, saves a finished one).
+    fn set(&self, f: &mut dyn FnMut(&mut JobInfo));
+    /// The running process (to stop it when the app quits), or None.
+    fn set_pid(&self, pid: Option<u32>);
+}
+
+struct AppJob<'a> {
+    app: &'a AppHandle,
+    id: &'a str,
+}
+
+impl JobHost for AppJob<'_> {
+    fn id(&self) -> &str {
+        self.id
     }
-    set(&app, &id, |j| {
+    fn info(&self) -> Option<JobInfo> {
+        self.app.state::<AppState>().jobs.locked().get(self.id).map(|j| j.info.clone())
+    }
+    fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo> {
+        update(self.app, self.id, f)
+    }
+    fn emit(&self, info: &JobInfo) {
+        emit(self.app, info);
+    }
+    fn set(&self, f: &mut dyn FnMut(&mut JobInfo)) {
+        set(self.app, self.id, f);
+    }
+    fn set_pid(&self, pid: Option<u32>) {
+        if let Some(job) = self.app.state::<AppState>().jobs.locked().get_mut(self.id) {
+            job.pid = pid;
+        }
+    }
+}
+
+/// Runs a started yt-dlp to its end: reads its output into the job, stops
+/// its process tree on Cancel (or keeps a live recording on "Stop and
+/// save"), and sets the final status from its exit code.
+async fn drive(host: &impl JobHost, mut child: tokio::process::Child, marker: &str, out_dir: &Path, settings: &Settings, cancel: &mut oneshot::Receiver<Stop>) {
+    let id = host.id().to_string();
+    host.set_pid(child.id());
+    host.set(&mut |j| {
         j.status = JobStatus::Downloading;
         j.part = 1;
     });
-    // Where yt-dlp writes (live recordings are kept from its .part file).
-    let mut dest: Option<PathBuf> = None;
     let mut size_tick = tokio::time::interval(Duration::from_secs(1));
 
     let (tx, mut rx) = mpsc::channel::<(bool, String)>(512);
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 if tx.send((false, l)).await.is_err() {
@@ -830,7 +1018,7 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
     if let Some(err) = child.stderr.take() {
         let tx = tx.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let mut lines = BufReader::new(err).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 if tx.send((true, l)).await.is_err() {
@@ -842,118 +1030,64 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     drop(tx);
 
     let mut last_emit = Instant::now() - Duration::from_secs(1);
-    let mut last_error: Option<String> = None;
-    let mut tail: Vec<String> = Vec::new();
-    // yt-dlp fetches video and audio as separate streams, one after the other.
-    let mut parts_done: u32 = 0;
-    let mut in_part = false;
+    let mut lines = Lines::default();
 
     loop {
         tokio::select! {
             line = rx.recv() => {
                 let Some((is_err, line)) = line else { break };
-                let line = ours(line.trim_start_matches('\r'), &marker);
-                if let Some(p) = parse_progress(&line).filter(|p| !p.subtitle) {
-                    let finished = p.status == "finished";
-                    let mut force = false;
-                    if finished && in_part {
-                        parts_done += 1;
-                        in_part = false;
-                        force = true;
-                    } else if !finished && !in_part {
-                        in_part = true;
-                        force = true;
-                    }
-                    let part = if finished { parts_done.max(1) } else { parts_done + 1 };
-                    let pct = p.percent();
-                    let info = update(&app, &id, |j| {
-                        if j.status == JobStatus::Downloading {
-                            j.part = part;
-                            j.progress = if finished { 100.0 } else { pct.unwrap_or(j.progress) };
-                            j.downloaded_bytes = p.downloaded;
-                            j.total_bytes = p.total;
-                            j.speed = p.speed;
-                            j.eta = p.eta;
-                        }
-                    });
-                    if let Some(info) = info {
-                        if force || last_emit.elapsed() > Duration::from_millis(200) {
-                            emit(&app, &info);
+                let line = ours(line.trim_start_matches('\r'), marker);
+                let mut seen = Seen::Nothing;
+                let info = host.update(&mut |j| seen = read_line(&mut lines, j, &line, is_err, out_dir, now_ms()));
+                match (seen, info) {
+                    (Seen::Progress { now }, Some(info)) => {
+                        if now || last_emit.elapsed() > Duration::from_millis(200) {
+                            host.emit(&info);
                             last_emit = Instant::now();
                         }
                     }
-                } else if let Some(pp) = line.strip_prefix("TDLPP|") {
-                    let name = pp.split('|').nth(1).unwrap_or("").to_string();
-                    set(&app, &id, |j| {
-                        j.status = JobStatus::Processing;
-                        j.stage = Some(ytdlp::describe_postprocessor(&name));
-                        j.speed = None;
-                        j.eta = None;
-                    });
-                } else if let Some(title) = line.strip_prefix("TDLTITLE:") {
-                    let title = json_text(title).map(|t| t.trim().to_string()).unwrap_or_default();
-                    set(&app, &id, |j| {
-                        if j.title == j.url && !title.is_empty() && title != "NA" { j.title = title.chars().take(300).collect(); }
-                    });
-                } else if line.trim() == "TDLLIVE:True" {
-                    set(&app, &id, |j| {
-                        j.live = true;
-                        j.recording_since.get_or_insert(now_ms());
-                        j.stage = Some("Recording".into());
-                    });
-                } else if let Some(path) = line.strip_prefix("TDLDEST:") {
-                    if let Some(p) = json_text(path).map(PathBuf::from).filter(|p| within(&out_dir, p)) {
-                        dest = Some(p);
-                    }
-                } else if let Some(path) = line.strip_prefix("TDLFILE:") {
-                    match json_text(path).filter(|p| within(&out_dir, Path::new(p))) {
-                        Some(path) => set(&app, &id, |j| j.file_path = Some(path)),
-                        None => log::warn!("job {id}: ignored a saved-file path outside the download folder"),
-                    }
-                } else if is_err && line.starts_with("ERROR:") {
-                    last_error = Some(line.trim_start_matches("ERROR:").trim().to_string());
-                } else if !line.trim().is_empty() {
-                    tail.push(line);
-                    if tail.len() > 20 { tail.remove(0); }
+                    (Seen::Changed, Some(info)) => host.emit(&info),
+                    (Seen::Refused, _) => log::warn!("job {id}: ignored a saved-file path outside the download folder"),
+                    _ => {}
                 }
             }
             // Live recordings report no progress: show the size recorded so far.
-            _ = size_tick.tick(), if dest.is_some() => {
-                let live = state.jobs.lock().unwrap().get(&id).is_some_and(|j| j.info.live);
-                if let (true, Some(d)) = (live, &dest) {
+            _ = size_tick.tick(), if lines.dest.is_some() => {
+                let live = host.info().is_some_and(|j| j.live);
+                if let (true, Some(d)) = (live, &lines.dest) {
                     if let Ok(meta) = std::fs::metadata(part_path(d)) {
-                        set(&app, &id, |j| j.downloaded_bytes = Some(meta.len()));
+                        host.set(&mut |j| j.downloaded_bytes = Some(meta.len()));
                     }
                 }
             }
-            stop = &mut cancel => {
+            stop = &mut *cancel => {
                 // A dropped sender (the job was removed) also cancels.
                 let stop = stop.unwrap_or(Stop::Cancel);
                 tools::stop_tree(&mut child).await;
-                clear_pid(&app, &id);
+                host.set_pid(None);
                 if stop == Stop::Keep {
-                    set(&app, &id, |j| {
+                    host.set(&mut |j| {
                         j.status = JobStatus::Processing;
                         j.stage = Some("Saving the recording".into());
                     });
-                    let saved = save_recording(&settings, dest.as_deref()).await;
-                    set(&app, &id, |j| {
+                    let saved = save_recording(settings, lines.dest.as_deref()).await;
+                    host.set(&mut |j| {
                         j.speed = None;
                         j.eta = None;
                         j.stage = None;
-                        match saved {
+                        match &saved {
                             Ok(path) => {
                                 j.status = JobStatus::Done;
                                 j.progress = 100.0;
                                 j.file_path = Some(path.to_string_lossy().into_owned());
                                 j.finished_at = Some(now_ms());
                             }
-                            Err(e) => j.fail(&e),
+                            Err(e) => j.fail(e),
                         }
                     });
                     return;
                 }
-                set(&app, &id, |j| {
+                host.set(&mut |j| {
                     j.status = JobStatus::Cancelled;
                     j.speed = None;
                     j.eta = None;
@@ -965,16 +1099,16 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
     }
 
     let status = child.wait().await;
-    clear_pid(&app, &id);
+    host.set_pid(None);
     let ok = status.map(|s| s.success()).unwrap_or(false);
     let dir = PathBuf::from(&settings.download_dir);
     let raw_error = if !dir.is_dir() {
         // A wrong folder makes yt-dlp fail with a confusing message.
         format!("The download folder does not exist: {}. Choose another one in Settings.", dir.display())
     } else {
-        last_error.clone().or_else(|| tail.last().cloned()).unwrap_or_else(|| "yt-dlp stopped with an error".into())
+        lines.last_error.clone().or_else(|| lines.tail.last().cloned()).unwrap_or_else(|| "yt-dlp stopped with an error".into())
     };
-    set(&app, &id, |j| {
+    host.set(&mut |j| {
         j.speed = None;
         j.eta = None;
         j.stage = None;
@@ -988,12 +1122,239 @@ pub async fn run(app: AppHandle, id: String, req: DownloadRequest, mut cancel: o
             j.fail(&raw_error);
         }
     });
-    drop(slot);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stands in for the app while `drive` runs: keeps the job and what was
+    /// sent to the UI.
+    #[cfg(unix)]
+    struct TestHost {
+        job: std::sync::Mutex<JobInfo>,
+        sent: std::sync::Mutex<Vec<JobInfo>>,
+        pid: std::sync::Mutex<Option<u32>>,
+    }
+
+    #[cfg(unix)]
+    impl TestHost {
+        fn new() -> Self {
+            let req: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v" })).unwrap();
+            Self { job: std::sync::Mutex::new(JobInfo::new("t", &req, "best")), sent: Default::default(), pid: Default::default() }
+        }
+        fn job(&self) -> JobInfo {
+            self.job.lock().unwrap().clone()
+        }
+    }
+
+    #[cfg(unix)]
+    impl JobHost for TestHost {
+        fn id(&self) -> &str {
+            "t"
+        }
+        fn info(&self) -> Option<JobInfo> {
+            Some(self.job())
+        }
+        fn update(&self, f: &mut dyn FnMut(&mut JobInfo)) -> Option<JobInfo> {
+            let mut j = self.job.lock().unwrap();
+            f(&mut j);
+            Some(j.clone())
+        }
+        fn emit(&self, info: &JobInfo) {
+            self.sent.lock().unwrap().push(info.clone());
+        }
+        fn set(&self, f: &mut dyn FnMut(&mut JobInfo)) {
+            if let Some(info) = self.update(f) {
+                self.emit(&info);
+            }
+        }
+        fn set_pid(&self, pid: Option<u32>) {
+            *self.pid.lock().unwrap() = pid;
+        }
+    }
+
+    /// A fake yt-dlp: a shell script in a fresh folder, started like the real one.
+    #[cfg(unix)]
+    fn fake_ytdlp(dir: &Path, script: &str) -> tokio::process::Child {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("yt-dlp");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        tools::command(&path).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn settings_for(dir: &Path) -> Settings {
+        Settings { download_dir: dir.to_string_lossy().into_owned(), ..Settings::default() }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_whole_download_with_a_fake_ytdlp() {
+        let d = temp_dir();
+        let m = "TDLnonce1";
+        let file = d.join("Clip [x].mp4");
+        std::fs::write(&file, vec![0u8; 10_000]).unwrap();
+        let child = fake_ytdlp(&d, &format!(
+            "echo '{m}TITLE:\"Clip\"'\necho '{m}P|downloading|500|1000|NA|100|5|NA|NA|137|mp4'\necho '{m}P|finished|1000|1000|NA|NA|NA|NA|NA|137|mp4'\n\
+             echo '{m}PP|started|Merger'\necho '{m}FILE:\"{}\"'\n\
+             echo 'TDLFILE:\"/etc/hosts\"'\nexit 0",
+            file.display()
+        ));
+        let host = TestHost::new();
+        let (_keep_open, mut cancel) = oneshot::channel();
+        drive(&host, child, m, &d, &settings_for(&d), &mut cancel).await;
+        let j = host.job();
+        assert_eq!(j.status, JobStatus::Done);
+        assert_eq!((j.progress, j.part), (100.0, 1));
+        assert_eq!(j.file_path.as_deref(), Some(file.to_string_lossy().as_ref()), "its own line, not the made-up one");
+        let sent = host.sent.lock().unwrap();
+        assert!(sent.iter().any(|s| s.status == JobStatus::Processing && s.stage.as_deref() == Some("Joining video and audio")));
+        assert_eq!(*host.pid.lock().unwrap(), None, "the process is forgotten when it ends");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_download_gets_advice_and_the_raw_text() {
+        let d = temp_dir();
+        let child = fake_ytdlp(&d, "echo 'ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden' >&2\nexit 1");
+        let host = TestHost::new();
+        let (_keep_open, mut cancel) = oneshot::channel();
+        drive(&host, child, "TDLx", &d, &settings_for(&d), &mut cancel).await;
+        let j = host.job();
+        assert_eq!(j.status, JobStatus::Error);
+        assert!(j.error.as_deref().is_some_and(|e| e.contains("403")), "{:?}", j.error);
+        assert!(j.error_detail.as_deref().is_some_and(|e| e.contains("HTTP Error 403")), "{:?}", j.error_detail);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_stops_the_whole_process_tree() {
+        let d = temp_dir();
+        let pid_file = d.join("child.pid");
+        let child = fake_ytdlp(&d, &format!("echo 'TDLyP|downloading|1|100|NA|NA|NA|NA|NA|137|mp4'\nsleep 30 & echo $! > '{}'\nwait", pid_file.display()));
+        let host = TestHost::new();
+        let (stop, mut cancel) = oneshot::channel();
+        let canceller = async {
+            let mut grandchild = None;
+            for _ in 0..100 {
+                if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<i32>().ok()) {
+                    grandchild = Some(pid);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let _ = stop.send(Stop::Cancel);
+            grandchild.expect("the script started its child")
+        };
+        let settings = settings_for(&d);
+        let ((), grandchild) = tokio::join!(drive(&host, child, "TDLy", &d, &settings, &mut cancel), canceller);
+        assert_eq!(host.job().status, JobStatus::Cancelled);
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = || unsafe { libc::kill(grandchild, 0) } == 0;
+        for _ in 0..40 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "yt-dlp's own children are stopped too");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A job fed scripted yt-dlp output (as `read_line` sees it), with what
+    /// each line asked to send to the UI.
+    fn feed(lines: &[(&str, bool)]) -> (JobInfo, Lines, Vec<Seen>) {
+        let req: DownloadRequest = serde_json::from_value(serde_json::json!({ "url": "https://site.test/v" })).unwrap();
+        let mut j = JobInfo::new("a", &req, "best");
+        j.status = JobStatus::Downloading;
+        let mut st = Lines::default();
+        let dir = std::env::temp_dir().join("dl");
+        let seen = lines.iter().map(|(l, err)| read_line(&mut st, &mut j, &l.replace("{dir}", &dir.to_string_lossy().replace('\\', "\\\\")), *err, &dir, 42)).collect();
+        (j, st, seen)
+    }
+
+    #[test]
+    fn video_then_audio_counts_two_parts() {
+        let (j, _, seen) = feed(&[
+            ("TDLP|downloading|100|1000|NA|10|90|NA|NA|137|mp4", false),
+            ("TDLP|downloading|500|1000|NA|10|50|NA|NA|137|mp4", false),
+            ("TDLP|finished|1000|1000|NA|NA|NA|NA|NA|137|mp4", false),
+            ("TDLP|downloading|10|100|NA|10|9|NA|NA|140|m4a", false),
+        ]);
+        assert_eq!(seen[0], Seen::Progress { now: true }, "a part begins");
+        assert_eq!(seen[1], Seen::Progress { now: false });
+        assert_eq!(seen[2], Seen::Progress { now: true }, "a part ends");
+        assert_eq!((j.part, j.progress), (2, 10.0));
+    }
+
+    #[test]
+    fn subtitles_are_not_parts() {
+        let (j, _, _) = feed(&[
+            ("TDLP|finished|5000|5000|NA|NA|NA|NA|NA|NA|vtt", false),
+            ("TDLP|downloading|100|1000|NA|NA|NA|NA|NA|137|mp4", false),
+        ]);
+        assert_eq!((j.part, j.progress), (1, 10.0));
+    }
+
+    #[test]
+    fn progress_resumes_after_a_step_before_the_download() {
+        // Saving subtitles as .srt converts them before the video downloads.
+        let (j, _, seen) = feed(&[
+            ("TDLPP|started|FFmpegSubtitlesConvertor", false),
+            ("TDLP|downloading|300|1000|NA|10|70|NA|NA|137|mp4", false),
+        ]);
+        assert_eq!(seen[0], Seen::Changed);
+        assert_eq!(j.status, JobStatus::Downloading);
+        assert_eq!((j.stage.clone(), j.progress), (None, 30.0));
+        assert_eq!(seen[1], Seen::Progress { now: true });
+    }
+
+    #[test]
+    fn joining_is_processing_with_a_plain_stage() {
+        let (j, _, seen) = feed(&[("TDLP|finished|1000|1000|NA|NA|NA|NA|NA|137|mp4", false), ("TDLPP|started|Merger", false)]);
+        assert_eq!(seen[1], Seen::Changed);
+        assert_eq!((j.status, j.stage.as_deref()), (JobStatus::Processing, Some("Joining video and audio")));
+        assert_eq!(ytdlp::describe_postprocessor("FFmpegEmbedSubtitle"), "Adding subtitles");
+    }
+
+    #[test]
+    fn titles_live_paths_and_errors() {
+        let (j, st, seen) = feed(&[
+            ("TDLTITLE:\"Sunset\"", false),
+            ("TDLLIVE:True", false),
+            ("TDLDEST:\"{dir}/Sunset [a].mp4\"", false),
+            ("TDLFILE:\"/etc/hosts\"", false),
+            ("TDLFILE:\"{dir}/Sunset [a].mp4\"", false),
+            ("ERROR: [generic] Unable to download webpage", true),
+            ("WARNING: something", true),
+        ]);
+        assert_eq!(seen, vec![Seen::Changed, Seen::Changed, Seen::Nothing, Seen::Refused, Seen::Changed, Seen::Nothing, Seen::Nothing]);
+        assert_eq!(j.title, "Sunset", "the address is replaced by the real title");
+        assert!(j.live && j.recording_since == Some(42) && j.stage.as_deref() == Some("Recording"));
+        assert!(st.dest.as_ref().is_some_and(|d| d.ends_with("Sunset [a].mp4")));
+        assert!(j.file_path.as_deref().is_some_and(|p| p.ends_with("Sunset [a].mp4")), "the outside path was refused");
+        assert_eq!(st.last_error.as_deref(), Some("[generic] Unable to download webpage"));
+        assert_eq!(st.tail, vec!["WARNING: something"]);
+        // A title the user gave is kept.
+        let mut j2 = j.clone();
+        j2.title = "My name".into();
+        let mut st2 = Lines::default();
+        assert_eq!(read_line(&mut st2, &mut j2, "TDLTITLE:\"Sunset\"", false, Path::new("/"), 0), Seen::Nothing);
+        assert_eq!(j2.title, "My name");
+    }
+
+    #[test]
+    fn the_tail_keeps_the_last_twenty_lines() {
+        let lines: Vec<String> = (0..25).map(|i| format!("line {i}")).collect();
+        let script: Vec<(&str, bool)> = lines.iter().map(|l| (l.as_str(), false)).collect();
+        let (_, st, _) = feed(&script);
+        assert_eq!(st.tail.len(), 20);
+        assert_eq!(st.tail[0], "line 5");
+    }
 
     #[test]
     fn an_empty_trimmed_file_is_not_done() {
@@ -1233,9 +1594,17 @@ mod tests {
         }
         let grandchild = grandchild.expect("the shell started sleep");
         tools::stop_tree(&mut child).await;
+        // The orphaned grandchild exits on the signal and is reaped a moment
+        // later (until then it still shows as a process): wait for that.
         // SAFETY: signal 0 only checks whether the process exists.
-        let alive = unsafe { libc::kill(grandchild, 0) } == 0;
-        assert!(!alive, "the grandchild was stopped too");
+        let alive = || unsafe { libc::kill(grandchild, 0) } == 0;
+        for _ in 0..40 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive(), "the grandchild was stopped too");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1246,6 +1615,12 @@ mod tests {
         assert_eq!(folder_name("..").as_deref(), None);
         assert_eq!(folder_name("  . ").as_deref(), None);
         assert_eq!(folder_name("con").as_deref(), None);
+        for name in ["NUL.anything", "con.mp4", "COM5", "lpt9", "CONIN$", "conout$.x", "COM¹", "Aux "] {
+            assert_eq!(folder_name(name), None, "{name}");
+        }
+        for name in ["Console", "COM10", "LPT", "Null island", "Comedy.Show"] {
+            assert!(folder_name(name).is_some(), "{name}");
+        }
         assert_eq!(folder_name("a\u{0}b").as_deref(), Some("a_b"));
         assert_eq!(folder_name(&"x".repeat(300)).map(|s| s.len()), Some(120));
     }

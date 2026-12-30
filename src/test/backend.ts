@@ -88,6 +88,7 @@ export const settings: Settings = {
   blockMalware: true,
   blockPopups: true,
   adAllowlist: [],
+  popupAllowlist: [],
   homePage: "https://duckduckgo.com/",
   showOverlay: true,
   cookieSource: "builtin",

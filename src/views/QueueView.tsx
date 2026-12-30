@@ -3,19 +3,21 @@ import { CircleCheck, CircleX, Film, FolderOpen, ListVideo, LoaderCircle, Play, 
 import { api, errorText, type JobInfo } from "../lib/api";
 import { bytes, duration, speed } from "../lib/format";
 import { useApp, withJob } from "../store";
+import { Thumb } from "../components/Thumb";
 import { locale, t } from "../i18n";
 import { tr } from "../i18n/backend";
 
 const ACTIVE = new Set(["queued", "downloading", "processing"]);
 
-/** The current time, updated every second while `on`. */
-function useNow(on: boolean): number {
+/** The current time, updated every `every` ms (never when 0). */
+function useNow(every: number): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    if (!on) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    if (!every) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), every);
     return () => window.clearInterval(timer);
-  }, [on]);
+  }, [every]);
   return now;
 }
 
@@ -79,7 +81,10 @@ export function QueueView() {
   const notify = useApp((s) => s.notify);
   const list = Object.values(jobs).sort((a, b) => b.createdAt - a.createdAt);
   const active = list.filter((j) => ACTIVE.has(j.status)).length;
-  const now = useNow(list.some(recording));
+  // Every second while recording (elapsed time); every 30 s while a download
+  // waits for its start time, so "in 15 min" counts down.
+  const scheduled = list.some((j) => j.status === "queued" && !!j.startAt);
+  const now = useNow(list.some(recording) ? 1000 : scheduled ? 30_000 : 0);
 
   async function act(fn: () => Promise<unknown>) {
     try {
@@ -127,7 +132,7 @@ export function QueueView() {
           {list.map((j) => (
             <li key={j.id} className={`job ${j.status}`}>
               <div className="job-thumb">
-                {j.thumbnail ? <img src={j.thumbnail} alt="" referrerPolicy="no-referrer" /> : <Film size={22} />}
+                <Thumb url={j.thumbnail} fallback={<Film size={22} />} />
               </div>
               <div className="job-body">
                 <div className="job-title" title={j.title}>{j.title}</div>

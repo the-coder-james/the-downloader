@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::detect::clean_url;
 use crate::state::now_ms;
+use crate::state::Recover;
 
 const MAX_HISTORY: usize = 2000;
 const MAX_BOOKMARKS: usize = 1000;
@@ -128,7 +129,7 @@ impl Places {
         }
         let Some(path) = &self.path else { return };
         let text = {
-            let data = self.data.lock().unwrap();
+            let data = self.data.locked();
             match serde_json::to_string(&*data) {
                 Ok(t) => t,
                 Err(_) => return,
@@ -143,7 +144,7 @@ impl Places {
     /// Records a page load. Returns false when the page is not recorded.
     pub fn visit(&self, url: &str, title: &str) -> bool {
         let Some(url) = key(url) else { return false };
-        let mut data = self.data.lock().unwrap();
+        let mut data = self.data.locked();
         let entry = match data.history.iter().position(|v| v.url == url) {
             Some(i) => {
                 let mut v = data.history.remove(i);
@@ -168,7 +169,7 @@ impl Places {
         if title.is_empty() {
             return;
         }
-        let mut data = self.data.lock().unwrap();
+        let mut data = self.data.locked();
         let mut changed = false;
         if let Some(v) = data.history.iter_mut().find(|v| v.url == url) {
             if v.title != title {
@@ -190,13 +191,13 @@ impl Places {
     #[cfg(test)]
     fn is_bookmarked(&self, url: &str) -> bool {
         let Some(url) = key(url) else { return false };
-        self.data.lock().unwrap().bookmarks.iter().any(|b| b.url == url)
+        self.data.locked().bookmarks.iter().any(|b| b.url == url)
     }
 
     /// Adds a bookmark (newest first). Adding one that exists updates its title.
     pub fn add_bookmark(&self, url: &str, title: &str) -> Result<(), String> {
         let url = key(url).ok_or("Only web pages can be bookmarked")?;
-        let mut data = self.data.lock().unwrap();
+        let mut data = self.data.locked();
         if let Some(b) = data.bookmarks.iter_mut().find(|b| b.url == url) {
             if !title.trim().is_empty() {
                 b.title = title_of(title);
@@ -214,7 +215,7 @@ impl Places {
 
     pub fn remove_bookmark(&self, url: &str) {
         let Some(url) = key(url) else { return };
-        let mut data = self.data.lock().unwrap();
+        let mut data = self.data.locked();
         let before = data.bookmarks.len();
         data.bookmarks.retain(|b| b.url != url);
         let removed = data.bookmarks.len() != before;
@@ -226,19 +227,19 @@ impl Places {
 
     pub fn remove_visit(&self, url: &str) {
         let Some(url) = key(url) else { return };
-        self.data.lock().unwrap().history.retain(|v| v.url != url);
+        self.data.locked().history.retain(|v| v.url != url);
         self.changed();
     }
 
     pub fn clear_history(&self) {
-        self.data.lock().unwrap().history.clear();
+        self.data.locked().history.clear();
         self.changed();
     }
 
     /// All bookmarks and the latest history, both filtered by `query`.
     pub fn list(&self, query: &str) -> PlacesList {
         let w = words(query);
-        let data = self.data.lock().unwrap();
+        let data = self.data.locked();
         PlacesList {
             bookmarks: data.bookmarks.iter().filter(|b| matches(&w, &b.url, &b.title)).cloned().collect(),
             history: data
@@ -262,7 +263,7 @@ impl Places {
         let typed = query.trim().to_lowercase();
         let typed = bare(&typed);
         let now = now_ms();
-        let data = self.data.lock().unwrap();
+        let data = self.data.locked();
 
         let mut scored: Vec<(f64, Suggestion)> = Vec::new();
         let mut add = |url: &str, title: &str, score: f64, bookmarked: bool| {
@@ -336,7 +337,7 @@ mod tests {
         });
         p.save_if_dirty();
         let again = Places::load(Some(path.clone()));
-        assert_eq!(again.data.lock().unwrap().history.len(), 200, "the last save has every visit");
+        assert_eq!(again.data.locked().history.len(), 200, "the last save has every visit");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -358,7 +359,7 @@ mod tests {
         for i in 0..MAX_HISTORY + 5 {
             p.visit(&format!("https://site.test/{i}"), "");
         }
-        assert_eq!(p.data.lock().unwrap().history.len(), MAX_HISTORY);
+        assert_eq!(p.data.locked().history.len(), MAX_HISTORY);
         assert_eq!(p.list("").history.len(), LIST_LIMIT);
     }
 

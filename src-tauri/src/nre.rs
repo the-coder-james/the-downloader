@@ -25,16 +25,22 @@ pub const DRM_REASON: &str =
     "This stream is DRM-protected. The Downloader does not remove DRM, so it cannot be saved.";
 
 const MAX_MANIFEST: usize = 4 * 1024 * 1024;
-const MAX_CHILD_PLAYLISTS: usize = 4;
+/// Variant and rendition playlists checked (all of them, up to this many).
+const MAX_CHILD_PLAYLISTS: usize = 32;
+
+/// When one of them can't be read: not checked, so not downloaded.
+pub const UNCHECKED: &str = "Part of this stream could not be checked for DRM, so it was not downloaded.";
 
 /// Why a manifest counts as DRM-protected, or None.
 pub fn manifest_drm(text: &str) -> Option<&'static str> {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("<mpd") {
-        return lower.contains("<contentprotection").then_some("DASH ContentProtection");
+    if lower.contains("<mpd") || lower.contains(":mpd") {
+        // Also with a namespace prefix (<mpd:ContentProtection>, <cenc:pssh>).
+        let protected = ["contentprotection", "pssh", "default_kid", "mspr:pro"].iter().any(|m| lower.contains(m));
+        return protected.then_some("DASH ContentProtection");
     }
     if lower.contains("<smoothstreamingmedia") {
-        return lower.contains("<protection").then_some("Smooth Streaming protection");
+        return (lower.contains("<protection") || lower.contains("protectionheader")).then_some("Smooth Streaming protection");
     }
     for line in text.lines().map(str::trim) {
         let Some(attrs) = line.strip_prefix("#EXT-X-KEY:").or_else(|| line.strip_prefix("#EXT-X-SESSION-KEY:")) else {
@@ -133,12 +139,20 @@ pub async fn check_manifest(url: &str, referer: Option<&str>) -> Result<(), Stri
         return Err(DRM_REASON.into());
     }
     if text.contains("#EXT-X-STREAM-INF") || text.contains("#EXT-X-MEDIA:") {
+        // Every variant and rendition: N_m3u8DL-RE picks the best one itself.
+        let mut fetches = tokio::task::JoinSet::new();
         for child in hls_children(&text, &url).into_iter().take(MAX_CHILD_PLAYLISTS) {
-            if let Ok(t) = fetch(&client, &child, referer).await {
-                if let Some(why) = manifest_drm(&t) {
-                    log::info!("refused a protected stream ({why})");
-                    return Err(DRM_REASON.into());
-                }
+            let (client, referer) = (client.clone(), referer.map(str::to_string));
+            fetches.spawn(async move { fetch(&client, &child, referer.as_deref()).await });
+        }
+        while let Some(done) = fetches.join_next().await {
+            let Ok(Ok(t)) = done else {
+                log::info!("refused a stream: one of its playlists could not be read");
+                return Err(UNCHECKED.into());
+            };
+            if let Some(why) = manifest_drm(&t) {
+                log::info!("refused a protected stream ({why})");
+                return Err(DRM_REASON.into());
             }
         }
     }
@@ -230,6 +244,80 @@ pub fn output_file(dir: &Path, save_name: &str) -> Option<PathBuf> {
     EXTS.iter().map(|e| dir.join(format!("{save_name}.{e}"))).find(|p| p.is_file())
 }
 
+/// Whether a downloaded MP4 turned out encrypted (the manifest said nothing,
+/// or the server answered the check differently). Such a file can't be
+/// played, and is not kept. Reads the MP4's structure, not its media data,
+/// so compressed video can never look like a marker by chance.
+pub fn output_encrypted(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "mp4" | "m4a" | "m4v") {
+        return false;
+    }
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    // Top-level boxes, to find the index ("moov"), wherever it is.
+    let mut at = 0u64;
+    while at + 8 <= len {
+        let mut head = [0u8; 16];
+        if f.seek(SeekFrom::Start(at)).is_err() || f.read_exact(&mut head[..8]).is_err() {
+            return false;
+        }
+        let mut size = u32::from_be_bytes(head[..4].try_into().unwrap()) as u64;
+        let mut header = 8;
+        if size == 1 {
+            if f.read_exact(&mut head[8..16]).is_err() {
+                return false;
+            }
+            size = u64::from_be_bytes(head[8..16].try_into().unwrap());
+            header = 16;
+        } else if size == 0 {
+            size = len - at;
+        }
+        if size < header {
+            return false;
+        }
+        if &head[4..8] == b"moov" {
+            let body = size - header;
+            if body > 64 * 1024 * 1024 {
+                return false;
+            }
+            let mut moov = vec![0u8; body as usize];
+            return f.read_exact(&mut moov).is_ok() && boxes_declare_protection(&moov, 0);
+        }
+        at += size;
+    }
+    false
+}
+
+/// Walks MP4 boxes: protection is declared by a `pssh` box, or by a sample
+/// entry of type `encv`/`enca` (which carries `sinf`) inside `stsd`.
+fn boxes_declare_protection(data: &[u8], depth: usize) -> bool {
+    const CONTAINERS: &[&[u8; 4]] = &[b"moov", b"trak", b"mdia", b"minf", b"stbl", b"mvex", b"edts", b"udta"];
+    if depth > 8 {
+        return false;
+    }
+    let mut at = 0usize;
+    while at + 8 <= data.len() {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let kind: &[u8; 4] = data[at + 4..at + 8].try_into().unwrap();
+        let end = if size == 0 { data.len() } else { at.saturating_add(size).min(data.len()) };
+        if size != 0 && size < 8 {
+            return false;
+        }
+        let body = &data[at + 8..end];
+        match kind {
+            b"pssh" | b"encv" | b"enca" | b"sinf" => return true,
+            // stsd: version/flags and an entry count, then sample entries.
+            b"stsd" if body.len() >= 8 && boxes_declare_protection(&body[8..], depth + 1) => return true,
+            k if CONTAINERS.contains(&k) && boxes_declare_protection(body, depth + 1) => return true,
+            _ => {}
+        }
+        at = end;
+    }
+    false
+}
+
 /// A save name whose results don't exist yet (" (2)", " (3)"...).
 pub fn free_save_name(dir: &Path, stem: &str) -> String {
     (1..1000)
@@ -280,6 +368,71 @@ mod tests {
         assert!(manifest_drm(session).is_some());
         let other_format_aes = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\",KEYFORMAT=\"com.microsoft.playready\"\n";
         assert!(manifest_drm(other_format_aes).is_some());
+    }
+
+    /// An MP4 box.
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(kind);
+        b.extend_from_slice(body);
+        b
+    }
+
+    #[test]
+    fn spots_encrypted_results_by_structure() {
+        let entry = |kind: &[u8; 4]| {
+            let stsd = [&[0u8; 8][..], &mp4_box(kind, &[0u8; 20])].concat();
+            mp4_box(b"moov", &mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"minf", &mp4_box(b"stbl", &mp4_box(b"stsd", &stsd))))))
+        };
+        let d = std::env::temp_dir().join(format!("tdl-enc-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = |name: &str, parts: &[Vec<u8>]| {
+            let p = d.join(name);
+            std::fs::write(&p, parts.concat()).unwrap();
+            p
+        };
+        // Media data full of the markers is not a declaration.
+        let noisy = b"xxencvxxtencxxsinfxxpsshxx".repeat(1000);
+        let clear = file("clear.mp4", &[mp4_box(b"ftyp", b"isom"), mp4_box(b"mdat", &noisy), entry(b"avc1")]);
+        assert!(!output_encrypted(&clear), "markers in the media data don't count");
+        let encrypted = file("enc.mp4", &[mp4_box(b"ftyp", b"isom"), entry(b"encv"), mp4_box(b"mdat", &noisy)]);
+        assert!(output_encrypted(&encrypted));
+        let pssh = file("pssh.mp4", &[mp4_box(b"ftyp", b"isom"), mp4_box(b"moov", &mp4_box(b"pssh", &[0u8; 30])), mp4_box(b"mdat", b"x")]);
+        assert!(output_encrypted(&pssh));
+        let other = file("enc.ts", &[entry(b"encv")]);
+        assert!(!output_encrypted(&other), "only MP4 files are read");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_real_clear_mp4_is_kept() {
+        let Some(ffmpeg) = crate::tools::ffmpeg(&crate::settings::Settings::default()) else {
+            eprintln!("ffmpeg not found; skipping");
+            return;
+        };
+        let d = std::env::temp_dir().join(format!("tdl-clear-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, extra) in [("plain.mp4", vec![]), ("faststart.mp4", vec!["-movflags", "+faststart"]), ("fragmented.mp4", vec!["-movflags", "frag_keyframe+empty_moov"])] {
+            let out = d.join(name);
+            let ok = std::process::Command::new(&ffmpeg)
+                .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine", "-t", "2", "-c:v", "libx264", "-c:a", "aac"])
+                .args(&extra)
+                .arg(&out)
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "ffmpeg made {name}");
+            assert!(!output_encrypted(&out), "{name} is clear");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn spots_namespaced_dash_protection() {
+        let prefixed = r#"<?xml version="1.0"?><mpd:MPD xmlns:mpd="urn:mpeg:dash:schema:mpd:2011"><mpd:Period><mpd:AdaptationSet><mpd:ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011"/></mpd:AdaptationSet></mpd:Period></mpd:MPD>"#;
+        assert!(manifest_drm(prefixed).is_some());
+        let pssh_only = r#"<MPD><Period><AdaptationSet><cenc:pssh>AAAA</cenc:pssh></AdaptationSet></Period></MPD>"#;
+        assert!(manifest_drm(pssh_only).is_some());
+        assert!(manifest_drm(r#"<MPD><Period><AdaptationSet mimeType="video/mp4"/></Period></MPD>"#).is_none());
     }
 
     #[test]

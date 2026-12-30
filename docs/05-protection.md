@@ -52,13 +52,12 @@ A page in the built-in browser can't reach this computer or the local network (a
 
 | Limit | Why | Plan |
 |---|---|---|
-| Ads from the site's own host over HTTPS (first-party ad paths) | The proxy only sees host names for HTTPS | **macOS: fixed** with WebKit content blockers (ADR-0012). Windows and Linux: still host-level; WebView2 `WebResourceRequested` and WebKitGTK filters planned |
-| Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) | Same reason | **macOS: applied** to every request by the content blocker. Windows and Linux: plain HTTP only, for now |
-| uBlock-style scriptlets only on macOS | Windows and Linux need their own user-script swap | Opt-in on macOS (ADR-0015); others planned |
-| Cosmetic CSS is applied on page load, not on single-page-app navigation | No `pushState` hook yet | Phase 2 |
-| Cosmetic CSS is top frame only | Subframes lack IPC | Phase 4 (relay through the top frame) |
+| Ads from the site's own host over HTTPS (first-party ad paths) | The proxy only sees host names for HTTPS | **Fixed on all three** (not yet checked by hand on Windows and Linux): WebKit content blockers on macOS, the same rules as WebKitGTK content filters on Linux, and a request hook on Windows that checks every request with the ad engine. Was, macOS: fixed with WebKit content blockers (ADR-0012). Windows and Linux: still host-level; WebView2 `WebResourceRequested` and WebKitGTK filters planned |
+| Rules that depend on the path or the resource type (`/ads/*.js`, `$script`) | Same reason | Applied by the web engine on all three (Windows and Linux not yet checked by hand) |
+| uBlock-style scriptlets: Windows and Linux not yet checked by hand | Built for all three (ADR-0015): user-script swap on macOS and Linux, added and removed scripts on Windows | Check on those systems |
+| One huge message from a page is read in full by Tauri before the app can refuse it | Tauri parses the IPC body first | Page reports are limited per tab; a size limit needs Tauri |
 | Malware lists are domain lists | Misses brand-new or compromised legitimate sites | Optional Google Safe Browsing with your own key (ADR-0014) |
-| Pop-up blocking blocks every `window.open`, including wanted ones | Simple, safe default | The notice offers "Open it"; a per-site setting later |
+| Pop-up blocking blocks every `window.open`, including wanted ones | Simple, safe default | The notice offers "Open it"; Settings → Protection → "Allow pop-ups on" lets a site open them (as new tabs) |
 
 ## Testing it
 

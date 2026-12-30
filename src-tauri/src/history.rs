@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::jobs::{JobInfo, JobStatus};
 use crate::state::AppState;
+use crate::state::Recover;
 
 const MAX_ENTRIES: usize = 500;
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -18,14 +19,17 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
 /// Loads saved jobs. Anything that was still running when the app stopped is
 /// marked as interrupted, so it can be retried.
 pub fn load(app: &AppHandle) -> Vec<JobInfo> {
-    let Some(file) = path(app) else { return vec![] };
-    let Some(text) = std::fs::read_to_string(&file).ok() else { return vec![] };
+    path(app).map(|p| load_from(&p, crate::state::now_ms())).unwrap_or_default()
+}
+
+/// `load` for a file, at time `now`.
+fn load_from(file: &std::path::Path, now: u64) -> Vec<JobInfo> {
+    let Some(text) = std::fs::read_to_string(file).ok() else { return vec![] };
     let mut jobs: Vec<JobInfo> = serde_json::from_str(&text).unwrap_or_else(|e| {
         log::warn!("history.json could not be read, starting empty: {e}");
-        crate::files::keep_unreadable(&file);
+        crate::files::keep_unreadable(file);
         vec![]
     });
-    let now = crate::state::now_ms();
     for j in &mut jobs {
         // A download scheduled for later keeps waiting (lib.rs starts it again).
         let scheduled = j.status == JobStatus::Queued && j.start_at.is_some_and(|t| t > now);
@@ -47,7 +51,7 @@ pub fn save(app: &AppHandle) {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let jobs: Vec<JobInfo> = {
         let state = app.state::<AppState>();
-        let map = state.jobs.lock().unwrap();
+        let map = state.jobs.locked();
         map.values().map(|j| j.info.clone()).collect()
     };
     if write(&path, jobs).is_err() {
@@ -77,6 +81,36 @@ mod tests {
         j.created_at = i;
         j.status = status;
         j
+    }
+
+    #[test]
+    fn loading_marks_interrupted_downloads() {
+        let path = std::env::temp_dir().join(format!("tdl-history-{}.json", uuid::Uuid::new_v4().simple()));
+        let now = 1_900_000_000_000u64;
+        let mut later = job(1, JobStatus::Queued);
+        later.start_at = Some(now + 60_000);
+        let mut missed = job(2, JobStatus::Queued);
+        missed.start_at = Some(now - 60_000);
+        let jobs = vec![later, missed, job(3, JobStatus::Downloading), job(4, JobStatus::Processing), job(5, JobStatus::Done), job(6, JobStatus::Cancelled)];
+        write(&path, jobs).unwrap();
+        let loaded = load_from(&path, now);
+        let status = |id: &str| loaded.iter().find(|j| j.id == id).map(|j| (j.status.clone(), j.error.is_some())).unwrap();
+        assert_eq!(status("job-1"), (JobStatus::Queued, false), "scheduled for later: keeps waiting");
+        for id in ["job-2", "job-3", "job-4"] {
+            assert_eq!(status(id), (JobStatus::Error, true), "{id} was interrupted");
+        }
+        let interrupted = loaded.iter().find(|j| j.id == "job-3").unwrap();
+        assert_eq!(interrupted.finished_at, Some(interrupted.created_at));
+        assert_eq!(status("job-5"), (JobStatus::Done, false));
+        assert_eq!(status("job-6"), (JobStatus::Cancelled, false));
+        // A missing file is an empty list; an unreadable one is kept aside.
+        assert!(load_from(&path.with_extension("missing"), now).is_empty());
+        std::fs::write(&path, "[{ broken").unwrap();
+        assert!(load_from(&path, now).is_empty());
+        let mut bad = path.clone().into_os_string();
+        bad.push(".bad");
+        assert!(std::path::Path::new(&bad).exists());
+        let _ = std::fs::remove_file(bad);
     }
 
     #[test]

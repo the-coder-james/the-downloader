@@ -136,7 +136,7 @@ The browser window loads hostile content, so the design limits what a page can r
    - **One site's cookies.** Only the cookies of the address's site and its referer's (registrable domain, from the public suffix list) are written for a run.
    - **Private files.** Settings (which can hold a proxy password), download history, bookmarks and history, and the companion token are written through `files::write_private`: a unique temporary file created `0600`, then renamed. Two saves can't mix, and an unreadable file is kept as `.bad` instead of being overwritten.
 7. **Proxy bound to loopback.** `127.0.0.1` on a random port. It never decrypts TLS and installs no certificate. Pages can't use it to reach this computer or the local network: a name is resolved once, local addresses (loopback, private, link-local, CGNAT, IPv4-in-IPv6) are refused unless the user opened that host themselves (`proxy::LocalAccess`), and the connection goes to the address that was checked, so DNS rebinding gets nothing. Page reports can't name local addresses either, unless the page is local itself.
-8. **Main window CSP.** `default-src 'self'`; images may come from https (for thumbnails); connections only to the IPC.
+8. **Main window CSP.** `default-src 'self'`; images only from the app or `data:`/`blob:`; connections only to the IPC. Thumbnails are fetched by Rust through the app's own proxy (blocker, private DNS, local-network rule; images only, up to 2 MB) and handed over as `data:` (`thumbs.rs`), so the window loads nothing from the internet.
 9. **Non-video downloads are refused** in the browser window (installers and archives are a classic malware route); media downloads are handed to yt-dlp instead.
 10. **No file-system permissions for the UI.** The main window has no opener or file-system plugin permission. "Open" and "Show in folder" are Rust commands that take a job id and use the path the job recorded.
 11. **Tools are verified before use.** Downloaded tools must match their published SHA-256, and archive entries are reduced to plain file names before writing (ADR-0007). yt-dlp's checksum list must also carry a valid signature from yt-dlp's release key, which the app carries (fingerprint `AC0CBBE6848D6A873464AF4E57CF65933B5A7581`).
@@ -176,6 +176,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `clipboard.rs` | Opt-in clipboard watcher: when the main window gets focus, reads the copied text once and offers it if it is a link to a known video site or a media file |
 | `files.rs` | Writing the app's own files: atomic, private (`0600`), unique temporary names; keeps unreadable files as `.bad` |
 | `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text (always English; the UI translates it, ADR-0017) |
+| `thumbs.rs` | Thumbnails for the main window, through the app's proxy, as `data:` URLs; small cache |
 | `crashlog.rs` | Local crash reports: panic hook with backtrace, reports from the UI's error screen, redaction, keeps the newest 20 |
 
 ## Commands and events
