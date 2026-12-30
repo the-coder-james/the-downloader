@@ -1,5 +1,7 @@
 # Builds installers for macOS (universal), Windows and Linux when a version
-# tag (v0.2.0, ...) is pushed, and attaches them to a draft GitHub release.
+# tag (v0.2.0, ...) is pushed, and attaches them to a draft GitHub release,
+# with SHA256SUMS.txt. GitHub Releases is the only place the app is published,
+# and the app's update notice (ADR-0018) compares its version with the latest one.
 #
 # Signing is optional: builds are unsigned until these repository secrets exist.
 #   macOS:   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
@@ -16,8 +18,40 @@ permissions:
   contents: read
 
 jobs:
+  # The app offers a release only when its tag is a plain version newer than
+  # its own, so a tag that doesn't match the version fields would make every
+  # copy announce itself as an update.
+  check:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag matches the app's version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="${TAG#v}"
+          npm_v=$(jq -r .version package.json)
+          tauri_v=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo_v=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)
+          echo "tag $want; package.json $npm_v; tauri.conf.json $tauri_v; Cargo.toml $cargo_v"
+          if [[ ! "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags look like v1.2.3: the app offers only plain versions"
+            exit 1
+          fi
+          for v in "$npm_v" "$tauri_v" "$cargo_v"; do
+            if [ "$v" != "$want" ]; then
+              echo "::error::The tag $TAG doesn't match the version in package.json, tauri.conf.json and Cargo.toml"
+              exit 1
+            fi
+          done
+
   build:
     name: Build (${{ matrix.platform }})
+    needs: check
     permissions:
       contents: write
     strategy:
@@ -85,7 +119,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "The Downloader ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download and install this version."
+          releaseBody: "Download the file for your system below. How to install it, and to open it the first time while builds aren't code-signed: https://github.com/the-coder-james/the-downloader#install. SHA256SUMS.txt lists each file's SHA-256."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
@@ -98,7 +132,30 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "The Downloader ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download and install this version."
+          releaseBody: "Download the file for your system below. How to install it, and to open it the first time while builds aren't code-signed: https://github.com/the-coder-james/the-downloader#install. SHA256SUMS.txt lists each file's SHA-256."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  # One list of SHA-256 sums for every file, once all builds are attached.
+  checksums:
+    name: Checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Add SHA256SUMS.txt to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir assets
+          cd assets
+          gh release download "$TAG" --repo "$REPO"
+          rm -f SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$REPO" --clobber

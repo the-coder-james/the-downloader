@@ -178,6 +178,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `errors.rs` | Maps yt-dlp error lines to plain advice, keeping the original text (always English; the UI translates it, ADR-0017) |
 | `thumbs.rs` | Thumbnails for the main window, through the app's proxy, as `data:` URLs; small cache |
 | `crashlog.rs` | Local crash reports: panic hook with backtrace, reports from the UI's error screen, redaction, keeps the newest 20 |
+| `appupdate.rs` | The new-version notice (ADR-0018): reads where GitHub's `releases/latest` redirects, compares versions, keeps the result in memory; never downloads anything |
 
 ## Commands and events
 
@@ -193,6 +194,7 @@ Residual risks are listed in [04-roadmap.md](04-roadmap.md#risks).
 | `install_tool`, `check_tool_updates`, `remove_tool` | main | Managed tools |
 | `diagnostics`, `open_logs` | main | Support: redacted report, log folder |
 | `set_ui_language` | main | The UI's resolved language ("en"/"ja"), for the pages Rust draws (ADR-0017) |
+| `app_update_status`, `check_app_update`, `open_app_update` | main | The app's version and whether a newer one is published; check now; open its release page (the address is the one Rust built, ADR-0018) |
 | `crash_reports`, `report_ui_crash`, `open_crash_folder` | main | Local crash reports: count, save one from the UI's error screen (message ≤ 2,000 and stack ≤ 20,000 characters), open the folder |
 | `browser_state`, `browser_open`, `browser_navigate`, `browser_history`, `browser_reload`, `browser_close` | main | Drive the active tab (or the browser window) |
 | `browser_new_tab`, `browser_select_tab`, `browser_close_tab` | main | Tabs (embedded mode) |

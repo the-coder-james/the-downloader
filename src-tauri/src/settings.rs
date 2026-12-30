@@ -36,6 +36,9 @@ pub struct Settings {
     pub show_overlay: bool,
     /// Check the app's own yt-dlp weekly and update it when a new release is out.
     pub auto_update_tools: bool,
+    /// Check GitHub once a day for a newer version of the app and say so
+    /// (it never downloads or installs it).
+    pub check_app_updates: bool,
     /// "embedded" (tabs inside the main window) or "window" (a separate window).
     pub browser_mode: String,
     /// Record pages visited in the built-in browser (for suggestions and History).
@@ -146,6 +149,7 @@ impl Default for Settings {
             home_page: "https://duckduckgo.com/".into(),
             show_overlay: true,
             auto_update_tools: true,
+            check_app_updates: true,
             // Child webviews are least tested on Linux: start with a window there.
             browser_mode: if cfg!(target_os = "linux") { "window".into() } else { "embedded".into() },
             remember_history: true,

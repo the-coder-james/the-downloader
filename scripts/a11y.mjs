@@ -36,6 +36,7 @@ const SCREENS = [
   ["settings (key saved)", "/?view=settings&sbkey=1"],
   ["settings (crash reports)", "/?view=settings&crashes=1"],
   ["settings (yt-dlp too old)", "/?view=settings&oldytdlp=1"],
+  ["settings (new app version)", "/?view=settings&update=1"],
   ["error screen", "/?crash=1"],
   // Japanese
   ["ja: link (result)", "/?probe=1&more=1&lang=ja"],
@@ -44,7 +45,7 @@ const SCREENS = [
   ["ja: browser (history)", "/?view=browser&panel=history&lang=ja"],
   ["ja: pick dialog", "/?view=browser&pick=1&lang=ja"],
   ["ja: downloads", "/?view=queue&lang=ja"],
-  ["ja: settings", "/?view=settings&crashes=1&lang=ja"],
+  ["ja: settings", "/?view=settings&crashes=1&update=1&lang=ja"],
   ["ja: first run", "/?setup=1&lang=ja"],
 ];
 const SIZES = [

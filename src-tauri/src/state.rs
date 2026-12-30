@@ -53,6 +53,8 @@ pub struct AppState {
     pub ui_language: RwLock<String>,
     /// Local hosts the user opened, which pages may reach (proxy.rs).
     pub local_access: Arc<crate::proxy::LocalAccess>,
+    /// What the last check for a newer version of the app found.
+    pub app_update: Mutex<crate::appupdate::Known>,
 }
 
 impl AppState {

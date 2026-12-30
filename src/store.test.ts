@@ -145,3 +145,18 @@ describe("probing a link", () => {
     expect(useApp.getState().probe).toMatchObject({ url: "https://site.test/b", loading: false, result: { title: "B" } });
   });
 });
+
+describe("new versions of the app", () => {
+  it("are read at start-up and announced when a check finds one", async () => {
+    const { backend, useApp } = await started({ app_update_status: { current: "0.1.0", latest: null, checkedAt: null, error: null } });
+    await vi.waitFor(() => expect(useApp.getState().appUpdate?.current).toBe("0.1.0"));
+    expect(useApp.getState().toasts).toHaveLength(0);
+    await backend.emit("app-update", {
+      current: "0.1.0",
+      latest: { version: "0.2.0", url: "https://github.com/the-coder-james/the-downloader/releases/tag/v0.2.0" },
+      checkedAt: 1,
+      error: null,
+    });
+    await vi.waitFor(() => expect(useApp.getState().toasts.map((t) => t.text)).toContain("The Downloader 0.2.0 is available"));
+  });
+});
