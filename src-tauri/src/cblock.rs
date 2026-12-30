@@ -242,6 +242,7 @@ mod win {
                 log::warn!("content blocker: no request filter for {label}: {e}");
                 return;
             }
+            let tab = label.clone();
             let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let uri = {
@@ -255,7 +256,7 @@ mod win {
                 }
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
                 args.ResourceContext(&mut context)?;
-                let page = crate::browser::page_of(&app, &label).0;
+                let page = crate::browser::page_of(&app, &tab).0;
                 let kind = super::adblock_kind(context.0);
                 if app.state::<AppState>().blocker.blocks_request(&uri, &page, kind) {
                     let response = env.CreateWebResourceResponse(None::<&IStream>, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
