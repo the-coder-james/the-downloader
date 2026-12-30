@@ -13,6 +13,7 @@ Versions are the ones the prototype is built and tested with (December 2026).
 | HTTP client (filter lists, tools) | reqwest | 0.12, rustls | Pure-Rust TLS, no OpenSSL to ship |
 | Checksums and archives | sha2 0.11, zip 9 (zlib-rs inflate only), tar 0.4, xz2 0.1 (static liblzma) | | Verify and unpack downloaded tools with no system libraries |
 | Signatures | pgp (rPGP) 0.23, without bzip2 | | Checks yt-dlp's signed checksum list against its release key, in pure Rust |
+| Credential store | keyring-core 1.1 with apple-native-keyring-store (Keychain), windows-native-keyring-store (Credential Manager), zbus-secret-service-keyring-store (Secret Service, zbus 5) | | Keeps the Safe Browsing key out of the settings file (ADR-0014) |
 | Sites of cookies | psl 2.1 | | Public suffix list, to give yt-dlp only one site's cookies |
 | Logging | tauri-plugin-log 2.10 + log | | Rotating log file in the OS log folder |
 | Binary discovery | which | 8 | Finds tools on `PATH` |

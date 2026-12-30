@@ -8,7 +8,7 @@ The malware and phishing lists are domain lists. They miss brand-new phishing pa
 
 ## Decision
 
-- **Opt-in, the user's own key.** Settings → Protection → "Google Safe Browsing": a password field and "Save key". The app first checks the key with Google (one harmless lookup). Only if Google accepts it is it saved, in the **system's credential store** through the `keyring` crate:
+- **Opt-in, the user's own key.** Settings → Protection → "Google Safe Browsing": a password field and "Save key". The app first checks the key with Google (one harmless lookup). Only if Google accepts it is it saved, in the **system's credential store** through `keyring-core` and each system's store crate (`keyring` 3 until 2026-12-30, replaced because its Linux store pulled in `zbus` 4, which has unfixed D-Bus advisories):
   - macOS: Keychain;
   - Windows: Credential Manager;
   - Linux: Secret Service.

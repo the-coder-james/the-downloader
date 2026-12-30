@@ -167,6 +167,7 @@ A security audit and a QA review, with reports in `docs/reports-audits/` (not in
 | SEC-12: CI actions on tags, broad release permissions, signing secrets visible to later steps, no audit | ✅ Fixed: actions pinned to commits, `persist-credentials: false`, read-only by default, secrets only in the signing step, `npm audit` and `cargo audit` in CI |
 | SEC-16: saving or recording from a cross-origin player could not work in the app (iframes have no IPC) | ✅ Fixed: the iframe relays its save and record calls through the top frame (only those four commands; Rust checks each). Real-app check: a blob from a player on another origin was saved, all 95,702 bytes |
 | The remaining Lows (SEC-05, SEC-08, SEC-10, SEC-13, SEC-15, SEC-17) | ⏳ Later |
+| First CI run (2026-12-30): `cargo audit` found RUSTSEC-2026-0724, -0740 and -0741 (D-Bus messages that cut a program off or use up memory) in Linux-only `zbus`/`zvariant`; three tests failed on Windows only | ✅ Fixed: `zbus` 5.19.2 and `zvariant` 5.15.2; `keyring` 3 (whose Linux store needed `zbus` 4, with no fix) replaced by `keyring-core` and the per-system stores; the tests use paths and file names that hold on Windows, and `.gitattributes` keeps the signed test files byte-exact. The "unmaintained" notices (SEC-14) remain as warnings |
 
 ## Risks
 

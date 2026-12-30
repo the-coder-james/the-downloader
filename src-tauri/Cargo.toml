@@ -48,7 +48,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Safe Browsing API key lives in the system's credential store (safebrowsing.rs).
-keyring = { version = "3", features = ["apple-native"] }
+keyring-core = "1.1"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # WebKit content blockers for full-URL ad blocking (cblock.rs). Same versions as wry uses.
 objc2 = "0.6"
 block2 = "0.6"
@@ -56,7 +57,9 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSError", "NSArra
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKUserScript", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3", features = ["windows-native"] }
+keyring-core = "1.1"
+windows-native-keyring-store = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+keyring-core = "1.1"
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }

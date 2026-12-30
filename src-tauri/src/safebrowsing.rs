@@ -247,8 +247,27 @@ pub fn describe_ja(threat: &str) -> &'static str {
 
 // ---------------------------------------------------------------- key storage
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("The system's credential store is not available: {e}"))
+/// Sets up the system's credential store once: Keychain on macOS, Credential
+/// Manager on Windows, Secret Service on Linux (keyring-core and its stores).
+fn credential_store() -> Result<(), String> {
+    static READY: std::sync::LazyLock<Result<(), String>> = std::sync::LazyLock::new(|| {
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(windows)]
+        let store = windows_native_keyring_store::Store::new();
+        #[cfg(target_os = "linux")]
+        let store = zbus_secret_service_keyring_store::Store::new();
+        let store = store.map_err(|e| e.to_string())?;
+        keyring_core::set_default_store(store);
+        Ok(())
+    });
+    READY.clone()
+}
+
+fn entry() -> Result<keyring_core::Entry, String> {
+    credential_store()
+        .and_then(|()| keyring_core::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| e.to_string()))
+        .map_err(|e| format!("The system's credential store is not available: {e}"))
 }
 
 /// A Google API key looks like "AIza" + 35 characters; accept that shape
@@ -303,7 +322,7 @@ impl Checker {
 
     pub fn clear_key(&self) -> Result<(), String> {
         match entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
             Err(e) => return Err(format!("Could not remove the key: {e}")),
         }
         *self.key.lock().unwrap() = Some(None);
@@ -490,10 +509,11 @@ mod tests {
     #[test]
     #[ignore = "writes to the system's credential store"]
     fn real_credential_store() {
-        let e = keyring::Entry::new(KEYRING_SERVICE, "test-entry-please-ignore").unwrap();
+        credential_store().unwrap();
+        let e = keyring_core::Entry::new(KEYRING_SERVICE, "test-entry-please-ignore").unwrap();
         e.set_password("secret-value").unwrap();
         assert_eq!(e.get_password().unwrap(), "secret-value");
         e.delete_credential().unwrap();
-        assert!(matches!(e.get_password(), Err(keyring::Error::NoEntry)));
+        assert!(matches!(e.get_password(), Err(keyring_core::Error::NoEntry)));
     }
 }

@@ -938,7 +938,8 @@ mod tests {
             h.set_size(body.len() as u64);
             h.set_mode(0o644);
             h.set_cksum();
-            tar.append_data(&mut h, "N_m3u8DL-RE", &body[..]).unwrap();
+            // Its release archives hold N_m3u8DL-RE.exe on Windows.
+            tar.append_data(&mut h, tools::exe_name("N_m3u8DL-RE"), &body[..]).unwrap();
             tar.into_inner().unwrap().finish().unwrap();
         }
         let out = dir.join("out");

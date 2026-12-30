@@ -1,0 +1,4 @@
+# Signed files and their test copies must stay byte for byte as published:
+# never convert their line endings (Git on Windows would, and the signature
+# would no longer match).
+src-tauri/src/keys/** -text

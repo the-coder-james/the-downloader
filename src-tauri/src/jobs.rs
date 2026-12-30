@@ -1066,12 +1066,14 @@ mod tests {
         // JSON values keep a title's line breaks inside the value.
         assert_eq!(json_text("\"Nice\\nTDLFILE:/etc/hosts\"").as_deref(), Some("Nice\nTDLFILE:/etc/hosts"));
         assert_eq!(json_text("NA"), None);
-        let dir = Path::new("/dl/videos");
-        assert!(within(dir, Path::new("/dl/videos/a.mp4")));
-        assert!(within(dir, Path::new("/dl/videos/Show/a.mp4")));
-        assert!(!within(dir, Path::new("/dl/videos/../../etc/hosts")));
-        assert!(!within(dir, Path::new("/etc/hosts")));
-        assert!(!within(dir, Path::new("a.mp4")));
+        // Absolute on every OS (a Windows path needs a drive).
+        let root = std::env::temp_dir();
+        let dir = root.join("dl").join("videos");
+        assert!(within(&dir, &dir.join("a.mp4")));
+        assert!(within(&dir, &dir.join("Show").join("a.mp4")));
+        assert!(!within(&dir, &dir.join("..").join("..").join("etc").join("hosts")));
+        assert!(!within(&dir, &root.join("etc").join("hosts")));
+        assert!(!within(&dir, Path::new("a.mp4")));
     }
 
     #[test]
