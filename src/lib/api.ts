@@ -24,6 +24,8 @@ export interface Settings {
   homePage: string;
   showOverlay: boolean;
   autoUpdateTools: boolean;
+  /** Check GitHub once a day for a newer version of the app (a notice only). */
+  checkAppUpdates: boolean;
   /** Tabs inside the main window, or a separate browser window. */
   browserMode: "embedded" | "window";
   /** Record pages visited in the built-in browser. */
@@ -57,6 +59,15 @@ export interface BrowserTarget {
   present: boolean;
   /** The app is registered with it. */
   connected: boolean;
+}
+
+/** The app's version and what the last check for a newer one found. */
+export interface AppUpdateStatus {
+  current: string;
+  /** A newer published version; the UI opens it with openAppUpdate (no address is passed back). */
+  latest: { version: string; url: string } | null;
+  checkedAt: number | null;
+  error: string | null;
 }
 
 export interface SafeBrowsingStatus {
@@ -374,6 +385,9 @@ export const api = {
   crashReports: () => invoke<{ count: number; latest: number | null }>("crash_reports"),
   reportUiCrash: (message: string, stack: string) => invoke<void>("report_ui_crash", { message, stack }),
   openCrashFolder: () => invoke<void>("open_crash_folder"),
+  appUpdateStatus: () => invoke<AppUpdateStatus>("app_update_status"),
+  checkAppUpdate: () => invoke<AppUpdateStatus>("check_app_update"),
+  openAppUpdate: () => invoke<void>("open_app_update"),
   browserState: () => invoke<BrowserSnapshot>("browser_state"),
   browserOpen: (url?: string) => invoke<string>("browser_open", { url: url ?? null }),
   browserNavigate: (url: string) => invoke<string>("browser_navigate", { url }),

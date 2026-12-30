@@ -71,6 +71,8 @@ TDL_DEV_OPEN="http://127.0.0.1:8765/clip.mp4" TDL_DEV_SCENARIO=download TDL_DEV_
 TDL_DEV_OPEN="http://127.0.0.1:8765/" TDL_DEV_SCENARIO=thumbs npm run tauri dev
   # thumbnails through the proxy: an image on the opened host, a page (refused), a host not opened (refused)
 TDL_DEV_OPEN="about:blank" TDL_DEV_SCENARIO=crash npm run tauri dev                         # the error screen; saves a real UI crash report
+TDL_DEV_OPEN="about:blank" TDL_DEV_SCENARIO=update npm run tauri dev
+  # the new-version notice: start-up status, the background check (20 s), "Check now" on Settings → App version
 TDL_DEV_OPEN="http://127.0.0.1:8765/clip.mp4" TDL_DEV_SCENARIO=schedule TDL_DEV_DIR=/tmp/tdl-sched npm run tauri dev
   # schedules a trimmed download in 8 s and another in 75 s; restart the app to check the second still starts
   # (it leaves the download folder on TDL_DEV_DIR: back up settings.json first)
@@ -174,9 +176,14 @@ The Japanese text was not written by a native speaker. Before a release, have on
 
 - `.github/workflows/ci.yml`: on pushes to `main` and on pull requests, runs `npm run build`, `npm test`, `cargo clippy -D warnings` and `cargo test` on Ubuntu 24.04, macOS and Windows, plus `npm audit` and `cargo audit`, `npm run a11y`, `npm run test:i18n`, `npm run test:detector` and `npm run test:extension` on Ubuntu.
 - Every action is pinned to a commit (the version is in a comment): update them deliberately. Checkouts keep no credentials, workflows are read-only unless a job needs more, and the Apple signing secrets reach only the step that signs.
-- `.github/workflows/release.yml`: on a `v*` tag, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), and attaches them to a **draft** GitHub release.
+- `.github/workflows/release.yml`: on a `v*` tag, checks that the tag is a plain version equal to the version fields, builds a universal macOS app, Windows MSI and NSIS installers, and Linux AppImage/deb/rpm (on Ubuntu 22.04 for older glibc), attaches them to a **draft** GitHub release, then adds `SHA256SUMS.txt`.
 
-To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then `git tag v0.2.0 && git push --tags`, check the draft and publish it.
+To release (GitHub Releases is the only channel, ADR-0018):
+
+1. Bump `version` to the same `X.Y.Z` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. Run `cargo check` so `Cargo.lock` follows, and commit.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`. Tags such as `v1.0.0-rc.1` are refused: the app never offers pre-releases.
+3. Check the draft: every installer is there, plus `SHA256SUMS.txt`. Add notes on what changed, then publish it.
+4. Within a day, running copies with "Tell me when a new version of The Downloader is out" switched on show a notification. Settings → App version → "Check now" shows it at once.
 
 ### Signing
 
@@ -191,6 +198,7 @@ Run on each OS before a release. Public test media: `https://test-streams.mux.de
 - [ ] With no yt-dlp/ffmpeg on the machine (or a fresh user account): the "Get the download tools" card shows → Download tools → progress for each → the card disappears → a link download works.
 - [ ] Settings → Tools shows "Installed by the app" and versions; "Check for updates" says up to date; "Remove app copy" then "Install" works.
 - [ ] Settings → Help → Copy diagnostics → paste: versions present, no URLs or paths. "Open log folder" opens it.
+- [ ] Settings → App version shows the version; "Check now" says "You have the latest version." With a newer release published: a notification once, "Open the release page" opens it in the system browser, and it isn't shown again after a restart.
 - [ ] Settings → Language → 日本語 → Save: the whole interface turns Japanese, with no English left on the main screens. A blocked site shows the Japanese warning page, and pages loaded afterwards show the Japanese "Download this video" button. "Same as the system" follows the OS's language order.
 - [ ] Debug build with `TDL_DEV_OPEN=about:blank TDL_DEV_SCENARIO=crash`: "Something went wrong" shows, a `crash-…-ui.txt` appears in the crash folder with a readable stack, and Settings → Help counts it. Delete it afterwards.
 

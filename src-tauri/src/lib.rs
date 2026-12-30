@@ -1,3 +1,4 @@
+mod appupdate;
 mod blobsave;
 mod cblock;
 mod blocker;
@@ -113,6 +114,7 @@ pub fn run() {
                 doh: resolver,
                 safe_browsing: Default::default(),
                 local_access,
+                app_update: Default::default(),
                 ui_language: RwLock::new(if settings_language == "ja" { "ja".into() } else { "en".into() }),
                 places: places::Places::load(app.path().app_data_dir().ok().map(|d| d.join("places.json"))),
             });
@@ -215,6 +217,9 @@ pub fn run() {
                 auto_update_ytdlp(&app_handle).await;
             });
 
+            // Is a newer version of the app published? Only a notice (ADR-0018).
+            appupdate::watch(handle.clone());
+
             // Write bookmark and history changes a moment after they happen.
             let app_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -293,6 +298,9 @@ pub fn run() {
             commands::set_ui_language,
             commands::thumbnail,
             commands::crash_reports,
+            commands::app_update_status,
+            commands::check_app_update,
+            commands::open_app_update,
             commands::report_ui_crash,
             commands::open_crash_folder,
             commands::companion_status,

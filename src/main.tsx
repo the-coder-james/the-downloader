@@ -84,6 +84,9 @@ if (import.meta.env.DEV && "__TAURI_INTERNALS__" in window) {
       const { runLangScenario } = await import("./dev/scenario");
       const bad = q.get("arg")!;
       setTimeout(() => void runLangScenario(open, bad), 1500);
+    } else if (q.get("scenario") === "update") {
+      const { runUpdateScenario } = await import("./dev/scenario");
+      setTimeout(() => void runUpdateScenario(), 1500);
     } else if (open && q.get("scenario") === "places") {
       const { runPlacesScenario } = await import("./dev/scenario");
       setTimeout(() => void runPlacesScenario(open), 1500);

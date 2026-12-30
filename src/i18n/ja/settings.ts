@@ -131,6 +131,21 @@ export const settings = {
   "This yt-dlp is {n} days old. Sites change often, so old versions stop working. Install the app's own copy, which updates itself.":
     "この yt-dlp は {n} 日前のものです。サイトはよく変わるため、古いバージョンは動かなくなります。自動で更新される、アプリ専用のコピーをインストールしてください。",
   "Last checked for updates {when}": "最後に更新を確認: {when}",
+
+  // App version (appupdate.rs, ADR-0018)
+  "App version": "アプリのバージョン",
+  Version: "バージョン",
+  "Version {version} is available.": "バージョン {version} が公開されています。",
+  "You have the latest version.": "最新のバージョンです。",
+  "Not checked yet.": "まだ確認していません。",
+  "Last checked {when}": "最後の確認: {when}",
+  "Check now": "今すぐ確認",
+  "Open the release page": "リリースページを開く",
+  "New versions": "新しいバージョン",
+  "Tell me when a new version of The Downloader is out": "The Downloader の新しいバージョンが出たら知らせる",
+  "Checks GitHub once a day. The app only shows a link to the release page: it never downloads or installs an update by itself.":
+    "1 日に 1 回 GitHub を確認します。アプリはリリースページへのリンクを表示するだけで、更新を自分でダウンロードしたりインストールしたりすることはありません。",
+  "The Downloader {version} is available": "The Downloader {version} が公開されています",
   Update: "更新",
   Reinstall: "再インストール",
   "Install the app's own copy": "アプリ専用のコピーをインストール",

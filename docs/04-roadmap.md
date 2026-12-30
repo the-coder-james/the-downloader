@@ -128,7 +128,7 @@ Status as of 2026-12-24, on branch `phase-6`:
 |---|---|
 | Download options in Settings: speed limit (`--limit-rate`), proxy for downloads (`--proxy`), file-name patterns (fixed presets, no folders) | ✅ Built. Checked with the real yt-dlp on a public stream (all four name patterns) |
 | Per download ("More options"): keep only a part (`--download-sections`), "plays on" most devices (prefer H.264/AAC) or old devices (convert to H.264/AAC), start at a set time | ✅ Built. Real-app check: a scheduled, trimmed download ran on time (2 s kept of 1–3 s); a second one survived an app restart and started on time |
-| Auto-update (signed) | ⏸ Deferred (decision 2026-12-24). Still needs: the GitHub repository updates come from, and where the signing key is kept |
+| Auto-update (signed) | ⏸ Deferred (decisions 2026-12-24 and 2026-12-30) until builds are code-signed. In its place: a notice when a new version is out (ADR-0018, see "Release preparation") |
 | Localisation | ✅ English and Japanese (decision 2026-12-24, ADR-0017): the whole interface, error advice and other Rust messages shown in the UI, the warning page, the button on web pages and the browser extension. Setting: "Same as the system", English or Japanese. Checked by the compiler (every key has a Japanese text), `npm run test:i18n`, the accessibility audit on 8 Japanese screens, and a real-app run (interface, warning page and tab title in Japanese). The Japanese text needs a native speaker's review. Right-to-left waits for a right-to-left language |
 | Crash reports | ✅ Built as local reports only (decision 2026-12-24: never sent). A Rust panic (with backtrace) or a UI error that breaks the window writes `crash-<time>-<kind>.txt` to the log folder's `crashes` subfolder, with web addresses and file paths removed (the app's own code locations kept); the newest 20 are kept. The UI shows "Something went wrong" with "Reload window"; Settings → Help shows the count and "Open crash folder"; diagnostics list the count. Real-app check: a forced UI error saved a readable report |
 
@@ -193,6 +193,17 @@ The rest of the review, and small improvements:
 | Pop-ups allowed per site (Settings → Protection → "Allow pop-ups on") | ✅ |
 | Full-address blocking and scriptlets on Windows and Linux | 🚧 Built, compiled and unit-tested in CI; needs a check by hand on those systems. Linux: the same content-blocker JSON as macOS, compiled into WebKitGTK's filter store and added per tab; scriptlets as a user script swapped before each page. Windows: a `WebResourceRequested` hook checks every request (address, page, type) with the ad engine and answers 403, and counts what it blocks; scriptlets added and removed by id (top frame only). On both, a new tab whose first page has scriptlets starts blank, gets them, then loads |
 
+## Release preparation (2026-12-30, branch `release-prep`)
+
+Decisions (2026-12-30): the name stays "The Downloader"; releases on GitHub only, no app stores; tools still downloaded on first run; a new-version notice now, signed auto-update later (ADR-0018).
+
+| Work | Status |
+|---|---|
+| New-version notice: checks where GitHub's `releases/latest` redirects (no API limit) 20 s after start-up and daily; a notification once per version and Settings → App version ("Check now", "Open the release page"); setting to switch it off | ✅ Built. 4 Rust tests (one uses the network: no release published reads as nothing newer), 7 UI tests, accessibility audit (29 screens, English and Japanese) |
+| Releases: the tag must match the version in all three files; `SHA256SUMS.txt` attached to the draft | ✅ Built; `actionlint` clean; the version check tried on matching, mismatched and `-rc` tags. Runs for real with the first tag |
+| README: how to install, how to open an unsigned build the first time, how to check the checksums | ✅ |
+| Code signing | ⏳ Owner's decision (Apple Developer Program; for Windows: SignPath's free signing for open-source projects, Azure Artifact Signing, or an OV certificate). Until then builds are unsigned and the README explains the first launch |
+
 ## Risks
 
 | Risk | Likelihood | Impact | Mitigation |
@@ -208,7 +219,7 @@ The rest of the review, and small improvements:
 
 ## Open questions for the owner
 
-1. **Name**: the brief says "the-downloadeder"; the folder and prototype use "The Downloader" (`dev.thedownloader.desktop`). Pick one before signing certificates are requested, because the bundle id is hard to change later.
-2. **Distribution**: direct download only, or also stores (Mac App Store, Microsoft Store)? Stores restrict downloader apps and the bundled tools.
+1. ✅ **Name: The Downloader** (decided 2026-12-30), bundle id `dev.thedownloader.desktop`, now fixed. Was: the brief said "the-downloadeder".
+2. ✅ **Distribution: GitHub Releases only** (decided 2026-12-30), no app stores (ADR-0018). Was: direct download only, or also stores?
 3. ✅ **Licence: MIT** (decided 2026-12-30). Was: licence for the app's own code (MIT, GPL…)? This affects which ffmpeg build and filter lists can be bundled.
-4. **Bundling**: ship yt-dlp/ffmpeg/deno inside the installer (larger, works offline) or fetch them on first run (smaller, always current)? Phase 1 implements first-run fetch (ADR-0007); bundling could be added for an "offline installer".
+4. ✅ **Bundling: download on first run** (decided 2026-12-30, ADR-0007), no offline installer. Was: ship yt-dlp/ffmpeg/deno inside the installer, or fetch them on first run?

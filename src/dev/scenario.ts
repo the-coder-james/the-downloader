@@ -529,3 +529,37 @@ export async function runDownloadScenario(fileUrl: string, dir: string) {
     step("done");
   }
 }
+
+/** The new-version notice (ADR-0018): the commands are allowed, and GitHub answers. */
+export async function runUpdateScenario() {
+  const step = (s: string) => debugLog(`update: ${s}`);
+  try {
+    const first = await api.appUpdateStatus();
+    step(`status: current=${first.current} latest=${first.latest?.version ?? "none"} checked=${first.checkedAt != null}`);
+    useApp.getState().setView("settings");
+    await wait(800);
+    const card = () => [...document.querySelectorAll("section.card")].find((c) => c.querySelector("h2")?.textContent === "App version");
+    step(`card before: ${card()?.querySelector("[role=status]")?.textContent ?? "missing"}`);
+    // What the background check (20 s after start-up) leaves in Settings.
+    for (let t = 0; t < 60 && useApp.getState().appUpdate?.checkedAt == null; t++) await wait(500);
+    await wait(300);
+    step(`card after the background check: ${card()?.querySelector("[role=status]")?.textContent ?? "missing"}`);
+    // "Check now", as a person would press it.
+    const button = [...(card()?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.includes("Check now"));
+    button?.click();
+    await wait(200);
+    step(`while checking: ${card()?.querySelector("[role=status]")?.textContent}`);
+    for (let t = 0; t < 40 && button?.disabled; t++) await wait(250);
+    step(`after Check now: ${card()?.querySelector("[role=status]")?.textContent} · ${card()?.querySelector(".muted.small")?.textContent}`);
+    try {
+      await api.openAppUpdate();
+      step("open: opened (unexpected with no newer version)");
+    } catch (e) {
+      step(`open refused: ${String(e)}`);
+    }
+  } catch (e) {
+    step(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    step("done");
+  }
+}

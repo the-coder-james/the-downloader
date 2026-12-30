@@ -414,6 +414,26 @@ pub struct CrashReports {
     pub latest: Option<u64>,
 }
 
+/// The app's version and what the last check for a newer one found.
+#[tauri::command]
+pub fn app_update_status(app: AppHandle) -> crate::appupdate::Status {
+    crate::appupdate::status(&app)
+}
+
+/// Asks GitHub now whether a newer version of the app is published.
+#[tauri::command]
+pub async fn check_app_update(app: AppHandle) -> crate::appupdate::Status {
+    crate::appupdate::check(&app).await
+}
+
+/// Opens the newer version's release page in the system browser. The address
+/// is the one the app built itself; the UI can't pass one.
+#[tauri::command]
+pub fn open_app_update(app: AppHandle) -> CmdResult<()> {
+    let url = crate::appupdate::release_page(&app)?;
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 /// How many crash reports are saved (they never leave this computer).
 #[tauri::command]
 pub fn crash_reports() -> CrashReports {

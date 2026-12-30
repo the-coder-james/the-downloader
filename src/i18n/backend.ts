@@ -6,6 +6,12 @@
 import { lang } from "./index";
 
 const EXACT: Record<string, string> = {
+  // appupdate.rs: checking for a newer version of the app
+  "Could not reach GitHub to check for a new version.": "新しいバージョンを確認するために GitHub に接続できませんでした。",
+  "GitHub's answer could not be read.": "GitHub からの応答を読み取れませんでした。",
+  "GitHub didn't answer the check. Try again later.": "GitHub が確認に応答しませんでした。しばらくしてからもう一度お試しください。",
+  "No new version is known.": "新しいバージョンは見つかっていません。",
+
   // errors.rs: advice for yt-dlp's errors
   "This site needs a JavaScript runtime (Deno). Install it from Settings → Tools.":
     "このサイトには JavaScript ランタイム（Deno）が必要です。設定 → ツール からインストールしてください。",

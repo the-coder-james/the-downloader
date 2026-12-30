@@ -22,6 +22,7 @@ const settings: Settings = {
   homePage: "https://duckduckgo.com/",
   showOverlay: true,
   autoUpdateTools: true,
+  checkAppUpdates: true,
   browserMode: "embedded",
   rememberHistory: true,
   watchClipboard: false,
@@ -162,7 +163,12 @@ export function installMock() {
       case "check_tool_updates": return [];
       case "diagnostics": return { text: "The Downloader 0.1.0 (preview)" };
       case "crash_reports": return new URLSearchParams(location.search).has("crashes") ? { count: 2, latest: Date.now() - 3 * 3600_000 } : { count: 0, latest: null };
-      case "report_ui_crash": case "open_crash_folder": case "set_ui_language": return null;
+      case "report_ui_crash": case "open_crash_folder": case "set_ui_language": case "open_app_update": return null;
+      case "app_update_status": case "check_app_update":
+        // ?update shows a newer version on the Settings screen.
+        return new URLSearchParams(location.search).has("update")
+          ? { current: "0.1.0", latest: { version: "0.2.0", url: "https://github.com/the-coder-james/the-downloader/releases/tag/v0.2.0" }, checkedAt: Date.now() - 600_000, error: null }
+          : { current: "0.1.0", latest: null, checkedAt: Date.now() - 600_000, error: null };
       // The preview has no proxy: the address itself.
       case "thumbnail": return (args as { url: string }).url;
       case "list_jobs": return jobs;

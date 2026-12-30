@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   api,
   errorText,
+  type AppUpdateStatus,
   type BlockedNavigation,
   type BlockerStatus,
   type BrowserSnapshot,
@@ -64,6 +65,8 @@ interface AppStore {
   picked: PickedVideo | null;
   probe: ProbeState;
   toasts: Toast[];
+  /** The app's version and whether a newer one is published. */
+  appUpdate: AppUpdateStatus | null;
 
   init: () => Promise<void>;
   setView: (v: View) => void;
@@ -86,6 +89,8 @@ interface AppStore {
   downloadLink: (url: string) => void;
   /** Adds or updates a job, unless a newer version of it is already known. */
   upsertJob: (job: JobInfo) => void;
+  /** Keeps a check's result; a newer version is announced once (unless `quiet`). */
+  setAppUpdate: (status: AppUpdateStatus, quiet?: boolean) => void;
 }
 
 /** `jobs` with `job` in it, unless a newer revision of it is already there. */
@@ -99,6 +104,8 @@ export function withJob(jobs: Record<string, JobInfo>, job: JobInfo): Record<str
 let browserFromEvent = false;
 
 let toastId = 0;
+/** The last version announced in a notification, so each is announced once. */
+const UPDATE_NOTICE_KEY = "tdl.updateNotice";
 let initialized = false;
 
 export const useApp = create<AppStore>((set, get) => ({
@@ -117,6 +124,7 @@ export const useApp = create<AppStore>((set, get) => ({
   picked: null,
   probe: { url: "", referer: null, loading: false, result: null, error: null },
   toasts: [],
+  appUpdate: null,
 
   init: async () => {
     if (initialized) return;
@@ -158,6 +166,7 @@ export const useApp = create<AppStore>((set, get) => ({
         set((s) => ({ toolProgress: { ...s.toolProgress, [p.tool]: p } }));
         if (p.stage === "done" || p.stage === "error") void get().refreshTools();
       }),
+      listen<AppUpdateStatus>("app-update", (e) => get().setAppUpdate(e.payload)),
       listen<{ name: ToolName; version: string | null }>("tool-updated", (e) => {
         const { name, version } = e.payload;
         get().notify({ kind: "success", text: version ? t("{name} was updated to {version}", { name, version }) : t("{name} was updated", { name }) });
@@ -208,9 +217,35 @@ export const useApp = create<AppStore>((set, get) => ({
     }));
     void get().refreshTools();
     void get().refreshPlaces();
+    void api.appUpdateStatus().then((s) => s && get().setAppUpdate(s)).catch(() => {});
   },
 
   setView: (view) => set({ view }),
+
+  setAppUpdate: (status, quiet) => {
+    // A start-up answer can arrive after the event of a newer check.
+    const known = get().appUpdate;
+    if (known && (known.checkedAt ?? 0) > (status.checkedAt ?? 0)) return;
+    set({ appUpdate: status });
+    const version = status.latest?.version;
+    if (!version) return;
+    let announced: string | null = null;
+    try {
+      announced = localStorage.getItem(UPDATE_NOTICE_KEY);
+      localStorage.setItem(UPDATE_NOTICE_KEY, version);
+    } catch {
+      // No storage: announce it this time.
+    }
+    if (quiet || announced === version) return;
+    get().notify({
+      kind: "info",
+      text: t("The Downloader {version} is available", { version }),
+      action: {
+        label: t("Open the release page"),
+        run: () => void api.openAppUpdate().catch((e) => get().notify({ kind: "error", text: errorText(e) })),
+      },
+    });
+  },
 
   // Toasts dismiss themselves (see Toasts.tsx), pausing while hovered or focused.
   notify: (toast) => {

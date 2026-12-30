@@ -14,7 +14,27 @@ Built with Tauri v2 (Rust) and React. Downloads use [yt-dlp](https://github.com/
 
 ![The pick dialog after clicking a video](docs/images/pick.png)
 
-## Quick start
+## Install
+
+Download the file for your system from the [latest release](https://github.com/the-coder-james/the-downloader/releases/latest):
+
+| System | File |
+|---|---|
+| macOS 14+ (Apple silicon and Intel) | `The.Downloader_<version>_universal.dmg` |
+| Windows 10/11 | `The.Downloader_<version>_x64-setup.exe` (or the `.msi`) |
+| Linux | `.AppImage` (any distribution), `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) |
+
+Builds are not code-signed yet, so the system warns the first time you open the app:
+
+- **macOS**: open the app once and close the warning, then go to System Settings → Privacy & Security and click "Open Anyway" next to The Downloader.
+- **Windows**: on "Windows protected your PC", click "More info", then "Run anyway".
+- **Linux**: make the AppImage executable (`chmod +x The.Downloader_*.AppImage`) and run it.
+
+To check a download, compare its SHA-256 with `SHA256SUMS.txt` in the same release: `shasum -a 256 <file>` (macOS), `sha256sum <file>` (Linux), `Get-FileHash <file>` (Windows PowerShell).
+
+On first run the app offers to download yt-dlp, ffmpeg and Deno. It tells you when a new version of the app is out (Settings → App version); install it over the old one.
+
+## Quick start (development)
 
 ```sh
 nvm use                                  # Node 24 (.nvmrc)
@@ -38,9 +58,9 @@ A prototype, not released yet. Phases 1–6 of the [roadmap](docs/04-roadmap.md)
 - a browser extension for Chrome, Edge, Brave and Firefox;
 - download options, scheduled downloads, local crash reports, and English and Japanese.
 
-A security audit and a QA review were done before release, and their findings fixed. There are about 130 Rust tests, 44 UI tests, and tests of the page script, the extension, translations and accessibility.
+A security audit and a QA review were done before release, and their findings fixed. There are about 160 Rust tests, 55 UI tests, and tests of the page script, the extension, translations and accessibility.
 
-Still to do: checks by hand on Windows and Linux, code signing, store listings for the extension, a native speaker's review of the Japanese, and signed auto-update.
+Still to do: checks by hand on Windows and Linux, code signing, store listings for the extension, a native speaker's review of the Japanese, and signed auto-update (the app already says when a new version is out).
 
 ## Responsible use
 

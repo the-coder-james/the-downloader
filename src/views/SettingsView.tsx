@@ -7,6 +7,7 @@ import { useApp } from "../store";
 import { DiagnosticsSettings, ToolsSettings } from "../components/ToolsSettings";
 import { SafeBrowsingSettings } from "../components/SafeBrowsingSettings";
 import { ExtensionSettings } from "../components/ExtensionSettings";
+import { AppUpdateSettings } from "../components/AppUpdateSettings";
 import { list, num, t } from "../i18n";
 import { tr } from "../i18n/backend";
 
@@ -382,6 +383,8 @@ export function SettingsView() {
       <ExtensionSettings />
 
       <ToolsSettings draft={draft} set={set} />
+
+      <AppUpdateSettings draft={draft} set={set} />
 
       <DiagnosticsSettings />
 

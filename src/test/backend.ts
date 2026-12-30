@@ -93,6 +93,7 @@ export const settings: Settings = {
   showOverlay: true,
   cookieSource: "builtin",
   autoUpdateTools: true,
+  checkAppUpdates: true,
   browserMode: "embedded",
   embedSubtitles: true,
   watchClipboard: false,
